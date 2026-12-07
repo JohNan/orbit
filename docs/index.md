@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "Orbit"
   text: "Headless Workspace & Terminal Companion"
-  tagline: "Multiplexed, persistent terminal sessions with GPU-accelerated Web UI and native Android companion for AI coding agents."
+  tagline: "Multiplexed, persistent terminal sessions with GPU-accelerated Web UI, native Android app, and native TUI for AI coding agents."
   image:
     src: /logo.svg
     alt: Orbit Logo
@@ -23,7 +23,7 @@ features:
   - icon:
       svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>'
     title: Headless PTY Session Orchestrator
-    details: Dockerized container managing persistent tmux sessions per workspace directory. Seamlessly reattach to running agents without losing execution state.
+    details: Native Kotlin/Native daemon (orbit-server) owning 1 persistent PTY per workspace with server-side :terminal-core reconnect hydration. Seamlessly reattach without losing execution state.
   - icon:
       svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>'
     title: WebGL-Accelerated Web UI
@@ -51,18 +51,18 @@ features:
     <span class="terminal-dot red"></span>
     <span class="terminal-dot yellow"></span>
     <span class="terminal-dot green"></span>
-    <span class="terminal-title">orbit — workspace: mobile-kmp (tmux: agy_mobile_kmp)</span>
+    <span class="terminal-title">orbit — workspace: mobile-kmp (orbit-server PTY)</span>
   </div>
   <div class="terminal-body">
     <span class="terminal-comment"># Start the Orbit backend orchestrator & Web UI</span><br/>
     <span class="terminal-prompt">$ </span><span class="terminal-command">docker compose up -d</span><br/>
     <span class="terminal-output">[+] Running 2/2</span><br/>
-    <span class="terminal-output"> ✔ Container orbit-backend   Started (ttyd: 7681)</span><br/>
+    <span class="terminal-output"> ✔ Container orbit-backend   Started (orbit-server: 7681)</span><br/>
     <span class="terminal-output"> ✔ Container orbit-frontend  Started (Vite: 5173)</span><br/>
     <br/>
-    <span class="terminal-comment"># Orbit automatically isolates workspace tmux sessions and injects PAT tokens:</span><br/>
+    <span class="terminal-comment"># Orbit isolates per-workspace PTYs, Podman storage, and GitHub PAT tokens:</span><br/>
     <span class="terminal-prompt">$ </span><span class="terminal-command">orbit workspace switch --name backend-api</span><br/>
-    <span class="terminal-output">[orbit] Attached to session [agy_backend_api] in /workspace/backend-api</span><br/>
+    <span class="terminal-output">[orbit] Attached to persistent PTY [backend-api] (hydrated via :terminal-core)</span><br/>
     <span class="terminal-output">[auth]  Injected token: GH_TOKEN_ORG (org: github.com/my-org)</span><br/>
     <span class="terminal-prompt">agy ❯ </span><span class="terminal-command">Refactor KMP canvas draw loop for zero allocations</span>
   </div>
@@ -74,7 +74,7 @@ Modern autonomous AI coding agents (such as **AGY**) require long-running, headl
 
 Orbit acts as the central command center for these agents:
 
-1. **Persistent Execution**: Agent tasks continue running in background `tmux` sessions even if you close your browser or disconnect your phone.
-2. **Unified Multiplatform Interface**: Access your coding environments via a lightweight desktop browser interface or on-the-go with the native Android app.
+1. **Persistent Execution**: Agent tasks continue running in persistent `orbit-server` PTY sessions with instant `:terminal-core` reconnect hydration even if you close your browser or disconnect your phone.
+2. **Unified Multiplatform Interface**: Access your coding environments via the lightweight desktop Web UI, the native Android app, or the native terminal TUI.
 3. **Workspace Isolation & Multi-Tenancy**: Mount your entire `~/projects` folder once and open dedicated tabs for individual repositories dynamically.
 4. **Frictionless Auth**: Automatic PAT token detection ensures `git push`, `gh pr create`, and GitHub Actions run smoothly without manual credential prompts.

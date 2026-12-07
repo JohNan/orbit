@@ -2,7 +2,7 @@
 
 **Orbit** is an open-source, full-stack headless workspace orchestrator and terminal companion designed specifically for autonomous AI coding agents and remote developer workflows.
 
-Originally born as the **AGY Web UI**, Orbit has evolved into a modular, multiplatform ecosystem providing high-performance Web and Android frontends on top of a resilient, containerized PTY orchestrator.
+Originally born as a browser-based agent terminal wrapper, Orbit has evolved into a modular, multiplatform ecosystem providing high-performance Web, Android, and TUI frontends on top of a resilient Kotlin/Native PTY orchestrator (`orbit-server`).
 
 ---
 
@@ -20,49 +20,14 @@ Orbit solves these issues by decoupling the **PTY execution engine** from the **
 
 ## High-Level Architecture
 
-```
-                                  ┌───────────────────────────┐
-                                  │      Orbit Web UI         │
-                                  │ (Vite + xterm.js + WebGL) │
-                                  └─────────────┬─────────────┘
-                                                │ WebSocket
-                                                ▼ (ttyd /ws)
-┌─────────────────────────────────────────────────────────────────────────┐
-│                           Orbit Backend Container                       │
-│                                                                         │
-│  ┌───────────────────────┐             ┌─────────────────────────────┐  │
-│  │   workspace_api.js    │             │       ttyd PTY Server       │  │
-│  │ (REST: /api/workspace)│             │     (Subprotocol: tty)      │  │
-│  └───────────────────────┘             └──────────────┬──────────────┘  │
-│                                                       │                 │
-│                                                       ▼                 │
-│                                        ┌─────────────────────────────┐  │
-│                                        │    session_entrypoint.sh    │  │
-│                                        │  (PAT Scoper & Session Mux) │  │
-│                                        └──────────────┬──────────────┘  │
-│                                                       │                 │
-│                 ┌─────────────────────────────────────┴──────────┐      │
-│                 ▼                                                ▼      │
-│     ┌───────────────────────┐                        ┌────────────────┐ │
-│     │ tmux: agy_project_a   │                        │ tmux: agy_proj_b│ │
-│     │ CWD: /workspace/repoA │                        │ CWD: /workspace│ │
-│     │ Token: GH_TOKEN_ORG   │                        │ Token: PERSONAL│ │
-│     └───────────────────────┘                        └────────────────┘ │
-└─────────────────────────────────────────────────────────────────────────┘
-                                                ▲
-                                                │ WebSocket
-                                  ┌─────────────┴─────────────┐
-                                  │    Orbit Android App      │
-                                  │  (Compose + KMP Terminal) │
-                                  └───────────────────────────┘
-```
+![Orbit High-Level Architecture](/diagrams/high-level-architecture.svg)
 
 ---
 
 ## Key Capabilities
 
-### 1. Multiplexed `tmux` State Engine
-Every workspace tab opened in the Web UI or Android client corresponds to an isolated, named `tmux` session inside the backend container. Agent runs continue uninterrupted even if clients disconnect.
+### 1. Native Persistent PTY Orchestrator (`orbit-server`)
+Every workspace tab opened in the Web UI, Android app, or TUI maps directly to an isolated, persistent PTY owned by `orbit-server`—with zero external multiplexer indirection. `orbit-server` mirrors each PTY stream through an in-process `:terminal-core` state machine for instant reconnect hydration and detached `AgentState` reporting, so agent runs continue uninterrupted even if clients disconnect.
 
 ### 2. Low-Latency WebGL & Compose Terminal Engines
 - **Web**: Leverages `@xterm/addon-webgl` for 60fps rendering, hardware-accelerated text shaping, and 2D canvas fallback.

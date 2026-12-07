@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 460" width="100%" role="img" aria-labelledby="and-title and-desc" fill="none">
+  <title id="and-title">Orbit Android App Architecture</title>
+  <desc id="and-desc">Layered MVVM architecture of Orbit Android showing TerminalScreen with kmp-terminal-emulator TerminalCanvas, TerminalViewModel, and Ktor WebSocket and REST client.</desc>
+  <defs>
+    <radialGradient id="and-glow" cx="80%" cy="20%" r="60%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="and-arrow-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="and-arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#818cf8"/>
+    </marker>
+    <marker id="and-arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#10b981"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="458" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="1" y="1" width="878" height="458" rx="16" fill="url(#and-glow)"/>
+
+  <!-- Header -->
+  <text x="44" y="38" class="sans" fill="#a5b4fc" font-size="12" font-weight="700" letter-spacing="0.8">ORBIT ANDROID APP (JETPACK COMPOSE · MATERIAL 3 · KOIN DI)</text>
+
+  <!-- Layer 1: UI / Canvas -->
+  <rect x="44" y="54" width="792" height="106" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.4"/>
+  <rect x="44" y="54" width="5" height="106" rx="2.5" fill="#38bdf8"/>
+  <text x="68" y="80" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">TerminalScreen &amp; TerminalCanvas</text>
+  <rect x="646" y="64" width="170" height="22" rx="11" fill="#141d33" stroke="#1e293b"/>
+  <text x="731" y="79" text-anchor="middle" class="mono" fill="#38bdf8" font-size="10.5">:terminal-ui (Compose)</text>
+  <text x="68" y="103" class="sans" fill="#cbd5e1" font-size="12">• Zero-allocation hardware Canvas drawText / drawRect loop anchored at verticalOffset = 0f</text>
+  <text x="68" y="122" class="sans" fill="#cbd5e1" font-size="12">• Kitty Graphics Protocol (U=1) &amp; U+10EEEE Unicode placeholder rendering with 32 MiB LRU cache</text>
+  <text x="68" y="141" class="sans" fill="#cbd5e1" font-size="12">• Touch-scroll wheel disambiguation (touchScrollSendsWheelOnly = true) &amp; two-tap selection</text>
+
+  <!-- Arrows Layer 1 <-> Layer 2 -->
+  <line x1="270" y1="202" x2="270" y2="164" stroke="#38bdf8" stroke-width="1.75" marker-end="url(#and-arrow-sky)"/>
+  <text x="284" y="187" class="mono" fill="#38bdf8" font-size="11">StateFlow&lt;TerminalScreenState&gt;</text>
+
+  <line x1="590" y1="162" x2="590" y2="200" stroke="#818cf8" stroke-width="1.75" marker-end="url(#and-arrow-indigo)"/>
+  <text x="604" y="187" class="mono" fill="#a5b4fc" font-size="11">Touch, Wheel &amp; Resize Events</text>
+
+  <!-- Layer 2: ViewModel -->
+  <rect x="44" y="204" width="792" height="100" rx="12" fill="#0f172a" stroke="#818cf8" stroke-opacity="0.5" stroke-width="1.4"/>
+  <rect x="44" y="204" width="5" height="100" rx="2.5" fill="#818cf8"/>
+  <text x="68" y="230" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">TerminalViewModel &amp; AgyViewModel</text>
+  <rect x="668" y="214" width="148" height="22" rx="11" fill="#141d33" stroke="#1e293b"/>
+  <text x="742" y="229" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="10.5">MVVM · StateFlow</text>
+  <text x="68" y="253" class="sans" fill="#cbd5e1" font-size="12">• 250ms debounced soft-keyboard resize dispatcher + cell pixel geometry updates (CSI 14 t / 16 t)</text>
+  <text x="68" y="272" class="sans" fill="#cbd5e1" font-size="12">• SelectionState two-tap clipboard extraction &amp; multi-line PasteConfirmDialog guard</text>
+  <text x="68" y="291" class="sans" fill="#cbd5e1" font-size="12">• Workspace tab registry, detached AgentState indicators, &amp; Restart Session action</text>
+
+  <!-- Arrows Layer 2 <-> Layer 3 -->
+  <line x1="270" y1="346" x2="270" y2="308" stroke="#10b981" stroke-width="1.75" marker-end="url(#and-arrow-emerald)"/>
+  <text x="284" y="331" class="mono" fill="#34d399" font-size="11">PTY Byte Stream &amp; Hydration</text>
+
+  <line x1="590" y1="306" x2="590" y2="344" stroke="#818cf8" stroke-width="1.75" marker-end="url(#and-arrow-indigo)"/>
+  <text x="604" y="331" class="mono" fill="#a5b4fc" font-size="11">Coroutines Channel &amp; REST</text>
+
+  <!-- Layer 3: Networking -->
+  <rect x="44" y="348" width="792" height="90" rx="12" fill="#0f172a" stroke="#10b981" stroke-opacity="0.5" stroke-width="1.4"/>
+  <rect x="44" y="348" width="5" height="90" rx="2.5" fill="#10b981"/>
+  <text x="68" y="374" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">Ktor WebSocket &amp; REST Client (WorkspaceClient)</text>
+  <rect x="656" y="358" width="160" height="22" rx="11" fill="#141d33" stroke="#1e293b"/>
+  <text x="736" y="373" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5">Sec-WebSocket: tty</text>
+  <text x="68" y="397" class="sans" fill="#cbd5e1" font-size="12">• Connects directly to orbit-server (/ws &amp; /api/workspaces) with Basic Auth &amp; 30s heartbeat</text>
+  <text x="68" y="416" class="sans" fill="#cbd5e1" font-size="12">• Receives server-side :terminal-core reconnect snapshots + detached AgentState polling</text>
+</svg>

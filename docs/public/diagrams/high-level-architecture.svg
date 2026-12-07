@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 500" width="100%" role="img" aria-labelledby="hla-title hla-desc" fill="none">
+  <title id="hla-title">Orbit High-Level Architecture</title>
+  <desc id="hla-desc">Orbit Web UI, Android App, and TUI App connecting via WebSocket and HTTPS REST to the orbit-server Kotlin/Native daemon managing persistent workspace PTYs.</desc>
+  <defs>
+    <radialGradient id="hla-glow-a" cx="20%" cy="15%" r="55%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hla-glow-b" cx="85%" cy="80%" r="55%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hla-accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#f43f5e"/>
+    </linearGradient>
+    <marker id="hla-arrow-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="hla-arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#818cf8"/>
+    </marker>
+    <marker id="hla-arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#10b981"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="918" height="498" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="498" rx="16" fill="url(#hla-glow-a)"/>
+  <rect x="1" y="1" width="918" height="498" rx="16" fill="url(#hla-glow-b)"/>
+
+  <!-- Client Tier Cards -->
+  <!-- Web UI -->
+  <rect x="36" y="24" width="262" height="84" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="36" y="24" width="262" height="4" rx="2" fill="#38bdf8" fill-opacity="0.85"/>
+  <text x="167" y="54" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">Orbit Web UI</text>
+  <text x="167" y="75" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">Vite · TypeScript · @xterm/addon-webgl</text>
+  <text x="167" y="94" text-anchor="middle" class="mono" fill="#38bdf8" font-size="11">Port 5173 → /ws + /api/*</text>
+
+  <!-- Android App -->
+  <rect x="329" y="24" width="262" height="84" rx="12" fill="#0f172a" stroke="#818cf8" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="329" y="24" width="262" height="4" rx="2" fill="#818cf8" fill-opacity="0.85"/>
+  <text x="460" y="54" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">Orbit Android App</text>
+  <text x="460" y="75" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">Jetpack Compose · KMP Terminal UI</text>
+  <text x="460" y="94" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11">Ktor WebSocket + REST</text>
+
+  <!-- TUI App -->
+  <rect x="622" y="24" width="262" height="84" rx="12" fill="#0f172a" stroke="#10b981" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="622" y="24" width="262" height="4" rx="2" fill="#10b981" fill-opacity="0.85"/>
+  <text x="753" y="54" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">Orbit TUI App</text>
+  <text x="753" y="75" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">Native macOS / Linux · :terminal-tui</text>
+  <text x="753" y="94" text-anchor="middle" class="mono" fill="#34d399" font-size="11">Differential ANSI + Kitty</text>
+
+  <!-- Bidirectional Transport Arrows -->
+  <line x1="167" y1="112" x2="167" y2="164" stroke="#38bdf8" stroke-width="1.75" marker-start="url(#hla-arrow-sky)" marker-end="url(#hla-arrow-sky)"/>
+  <line x1="460" y1="112" x2="460" y2="164" stroke="#818cf8" stroke-width="1.75" marker-start="url(#hla-arrow-indigo)" marker-end="url(#hla-arrow-indigo)"/>
+  <line x1="753" y1="112" x2="753" y2="164" stroke="#10b981" stroke-width="1.75" marker-start="url(#hla-arrow-emerald)" marker-end="url(#hla-arrow-emerald)"/>
+
+  <!-- Protocol Pill -->
+  <rect x="240" y="124" width="440" height="26" rx="13" fill="#141d33" stroke="#334155" stroke-width="1"/>
+  <text x="460" y="141" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="11.5">WSS (Sec-WebSocket-Protocol: tty)  ·  HTTPS REST (/api/*)</text>
+
+  <!-- Orbit Backend Container -->
+  <rect x="36" y="168" width="848" height="308" rx="14" fill="#0d1322" stroke="#334155" stroke-width="1.4"/>
+  <text x="56" y="195" class="sans" fill="#a5b4fc" font-size="12" font-weight="700" letter-spacing="0.8">ORBIT BACKEND CONTAINER (DOCKER)</text>
+  <rect x="720" y="179" width="146" height="22" rx="11" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="793" y="194" text-anchor="middle" class="mono" fill="#38bdf8" font-size="10.5">Ubuntu 26.04 Core</text>
+
+  <!-- orbit-server Card -->
+  <rect x="56" y="212" width="626" height="100" rx="12" fill="#141d33" stroke="url(#hla-accent)" stroke-width="1.4"/>
+  <text x="76" y="238" class="mono" fill="#f1f5f9" font-size="15" font-weight="700">orbit-server</text>
+  <text x="195" y="238" class="sans" fill="#94a3b8" font-size="12.5">Kotlin/Native Daemon  ·  Ports 7681 (WS/API) &amp; 7682 (Compat API)</text>
+
+  <!-- 3 Feature Pills inside orbit-server -->
+  <rect x="76" y="256" width="176" height="40" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <text x="164" y="274" text-anchor="middle" class="sans" fill="#38bdf8" font-size="11.5" font-weight="600">Direct PTY Manager</text>
+  <text x="164" y="289" text-anchor="middle" class="mono" fill="#94a3b8" font-size="10">1 persistent PTY / workspace</text>
+
+  <rect x="266" y="256" width="196" height="40" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <text x="364" y="274" text-anchor="middle" class="sans" fill="#a5b4fc" font-size="11.5" font-weight="600">:terminal-core Hydrator</text>
+  <text x="364" y="289" text-anchor="middle" class="mono" fill="#94a3b8" font-size="10">Instant reconnect snapshots</text>
+
+  <rect x="476" y="256" width="188" height="40" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <text x="570" y="274" text-anchor="middle" class="sans" fill="#34d399" font-size="11.5" font-weight="600">WorkspaceResolver</text>
+  <text x="570" y="289" text-anchor="middle" class="mono" fill="#94a3b8" font-size="10">Dual-PAT &amp; env scoping</text>
+
+  <!-- orbit-hud Badge -->
+  <rect x="698" y="212" width="166" height="100" rx="12" fill="#141d33" stroke="#6366f1" stroke-opacity="0.45" stroke-width="1.2"/>
+  <text x="781" y="242" text-anchor="middle" class="mono" fill="#f1f5f9" font-size="14" font-weight="700">orbit-hud</text>
+  <text x="781" y="263" text-anchor="middle" class="sans" fill="#94a3b8" font-size="11.5">Native CLI hook for</text>
+  <text x="781" y="280" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="11.5">statusline &amp; title</text>
+  <text x="781" y="298" text-anchor="middle" class="mono" fill="#64748b" font-size="10">/usr/local/bin/orbit-hud</text>
+
+  <!-- Arrows from orbit-server to Workspace PTYs -->
+  <line x1="245" y1="312" x2="245" y2="352" stroke="#38bdf8" stroke-width="1.75" marker-end="url(#hla-arrow-sky)"/>
+  <line x1="655" y1="312" x2="655" y2="352" stroke="#818cf8" stroke-width="1.75" marker-end="url(#hla-arrow-indigo)"/>
+  <text x="260" y="337" class="mono" fill="#64748b" font-size="10.5">spawnPty(cwd, env)</text>
+  <text x="670" y="337" class="mono" fill="#64748b" font-size="10.5">spawnPty(cwd, env)</text>
+
+  <!-- Workspace PTY: repo-a -->
+  <rect x="56" y="356" width="388" height="102" rx="11" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="1.2"/>
+  <text x="76" y="381" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Workspace PTY: repo-a</text>
+  <rect x="318" y="366" width="110" height="20" rx="10" fill="#1e293b"/>
+  <text x="373" y="380" text-anchor="middle" class="mono" fill="#38bdf8" font-size="10">1 PTY / ws</text>
+  <text x="76" y="403" class="mono" fill="#94a3b8" font-size="11.5">CWD: /workspace/repo-a</text>
+  <text x="76" y="422" class="mono" fill="#a5b4fc" font-size="11.5">CLI: agy --project &lt;uuid&gt; (CLI_GRAPHICS=kitty)</text>
+  <text x="76" y="441" class="mono" fill="#34d399" font-size="11.5">Env: GH_TOKEN_ORG · Isolated Podman &amp; GH</text>
+
+  <!-- Workspace PTY: repo-b -->
+  <rect x="476" y="356" width="388" height="102" rx="11" fill="#0f172a" stroke="#818cf8" stroke-opacity="0.4" stroke-width="1.2"/>
+  <text x="496" y="381" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Workspace PTY: repo-b</text>
+  <rect x="738" y="366" width="110" height="20" rx="10" fill="#1e293b"/>
+  <text x="793" y="380" text-anchor="middle" class="mono" fill="#a5b4fc" font-size="10">1 PTY / ws</text>
+  <text x="496" y="403" class="mono" fill="#94a3b8" font-size="11.5">CWD: /workspace/repo-b</text>
+  <text x="496" y="422" class="mono" fill="#a5b4fc" font-size="11.5">CLI: agy / claude / bash (--add-dir addons+persona)</text>
+  <text x="496" y="441" class="mono" fill="#38bdf8" font-size="11.5">Env: GH_TOKEN_PERSONAL · Detached AgentState</text>
+</svg>
