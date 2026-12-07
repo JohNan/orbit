@@ -1,0 +1,363 @@
+headers = pty.h unistd.h fcntl.h poll.h signal.h sys/ioctl.h sys/wait.h sys/types.h errno.h stdlib.h string.h stdio.h time.h
+compilerOpts = -D_GNU_SOURCE
+linkerOpts.linux = -lutil
+---
+
+static volatile sig_atomic_t orbit_g_shutdown_requested = 0;
+
+static void orbit_handle_shutdown_signal(int sig) {
+    (void)sig;
+    orbit_g_shutdown_requested = 1;
+}
+
+void orbit_install_shutdown_signals(void) {
+    struct sigaction sa_ign;
+    memset(&sa_ign, 0, sizeof(sa_ign));
+    sa_ign.sa_handler = SIG_IGN;
+    sigemptyset(&sa_ign.sa_mask);
+    sigaction(SIGPIPE, &sa_ign, NULL);
+
+    struct sigaction sa_stop;
+    memset(&sa_stop, 0, sizeof(sa_stop));
+    sa_stop.sa_handler = orbit_handle_shutdown_signal;
+    sigemptyset(&sa_stop.sa_mask);
+    sigaction(SIGTERM, &sa_stop, NULL);
+    sigaction(SIGINT, &sa_stop, NULL);
+}
+
+int orbit_shutdown_requested(void) {
+    return orbit_g_shutdown_requested ? 1 : 0;
+}
+
+int orbit_pty_spawn(
+    const char *cwd,
+    const char *exe,
+    char *const argv[],
+    char *const envp[],
+    int cols,
+    int rows,
+    int xpixel,
+    int ypixel,
+    int *out_master_fd
+) {
+    if (out_master_fd != NULL) {
+        *out_master_fd = -1;
+    }
+    if (exe == NULL || argv == NULL || envp == NULL || out_master_fd == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    ws.ws_col = (unsigned short)(cols > 0 ? cols : 80);
+    ws.ws_row = (unsigned short)(rows > 0 ? rows : 24);
+    ws.ws_xpixel = (unsigned short)(xpixel >= 0 ? xpixel : 0);
+    ws.ws_ypixel = (unsigned short)(ypixel >= 0 ? ypixel : 0);
+
+    int master_fd = -1;
+    pid_t pid = forkpty(&master_fd, NULL, NULL, &ws);
+    if (pid < 0) {
+        return -1;
+    }
+
+    if (pid == 0) {
+        struct sigaction sa_dfl;
+        memset(&sa_dfl, 0, sizeof(sa_dfl));
+        sa_dfl.sa_handler = SIG_DFL;
+        sigemptyset(&sa_dfl.sa_mask);
+        sigaction(SIGPIPE, &sa_dfl, NULL);
+        sigaction(SIGINT, &sa_dfl, NULL);
+        sigaction(SIGTERM, &sa_dfl, NULL);
+        sigaction(SIGQUIT, &sa_dfl, NULL);
+        sigaction(SIGCHLD, &sa_dfl, NULL);
+        sigaction(SIGHUP, &sa_dfl, NULL);
+
+        sigset_t empty_mask;
+        sigemptyset(&empty_mask);
+        sigprocmask(SIG_SETMASK, &empty_mask, NULL);
+
+        if (cwd != NULL && cwd[0] != '\0') {
+            if (chdir(cwd) != 0) {
+                _exit(126);
+            }
+        }
+
+        execve(exe, argv, envp);
+        _exit(127);
+    }
+
+    int fl_flags = fcntl(master_fd, F_GETFL, 0);
+    if (fl_flags >= 0) {
+        fcntl(master_fd, F_SETFL, fl_flags | O_NONBLOCK);
+    }
+    int fd_flags = fcntl(master_fd, F_GETFD, 0);
+    if (fd_flags >= 0) {
+        fcntl(master_fd, F_SETFD, fd_flags | FD_CLOEXEC);
+    }
+
+    *out_master_fd = master_fd;
+    return (int)pid;
+}
+
+int orbit_pty_resize(int master_fd, int cols, int rows, int xpixel, int ypixel) {
+    if (master_fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    ws.ws_col = (unsigned short)(cols > 0 ? cols : 80);
+    ws.ws_row = (unsigned short)(rows > 0 ? rows : 24);
+    ws.ws_xpixel = (unsigned short)(xpixel >= 0 ? xpixel : 0);
+    ws.ws_ypixel = (unsigned short)(ypixel >= 0 ? ypixel : 0);
+    return ioctl(master_fd, TIOCSWINSZ, &ws) == 0 ? 0 : -1;
+}
+
+int orbit_pipe_create(int out_fds[2]) {
+    if (out_fds == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return pipe2(out_fds, O_NONBLOCK | O_CLOEXEC) == 0 ? 0 : -1;
+}
+
+void orbit_pipe_wake(int write_fd) {
+    if (write_fd >= 0) {
+        unsigned char b = 1;
+        (void)write(write_fd, &b, 1);
+    }
+}
+
+int orbit_pty_read_nonblocking(int master_fd, void *buf, int buf_len) {
+    if (master_fd < 0 || buf == NULL || buf_len <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    char *p = (char *)buf;
+    size_t total = 0;
+    size_t cap = (size_t)buf_len;
+    while (total < cap) {
+        ssize_t n = read(master_fd, p + total, cap - total);
+        if (n > 0) {
+            total += (size_t)n;
+            continue;
+        }
+        if (n == 0) {
+            return (total > 0) ? (int)total : -1;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return (int)total;
+        }
+        return (total > 0) ? (int)total : -1;
+    }
+    return (int)total;
+}
+
+int orbit_pty_poll_read(int master_fd, int wakeup_fd, void *buf, int buf_len, int timeout_ms) {
+    if (master_fd < 0 || buf == NULL || buf_len <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    struct pollfd pfds[2];
+    pfds[0].fd = master_fd;
+    pfds[0].events = POLLIN;
+    pfds[0].revents = 0;
+
+    nfds_t nfds = 1;
+    if (wakeup_fd >= 0) {
+        pfds[1].fd = wakeup_fd;
+        pfds[1].events = POLLIN;
+        pfds[1].revents = 0;
+        nfds = 2;
+    }
+
+    int ret = poll(pfds, nfds, timeout_ms);
+    if (ret < 0) {
+        return (errno == EINTR) ? 0 : -1;
+    }
+    if (ret == 0) {
+        return 0;
+    }
+    if (nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+        char tmp[64];
+        while (read(wakeup_fd, tmp, sizeof(tmp)) > 0) {
+        }
+        return 0;
+    }
+    if (pfds[0].revents & POLLNVAL) {
+        return -1;
+    }
+    if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+        ssize_t n = read(master_fd, buf, (size_t)buf_len);
+        if (n > 0) {
+            return (int)n;
+        }
+        if (n == 0) {
+            return -1;
+        }
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+            return 0;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+static long long orbit_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+}
+
+int orbit_pty_write_all(int master_fd, const void *buf, int len, int timeout_ms) {
+    if (master_fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    if (len <= 0 || buf == NULL) {
+        return 0;
+    }
+
+    const char *p = (const char *)buf;
+    size_t off = 0;
+    size_t total = (size_t)len;
+    int has_deadline = 0;
+    long long deadline = 0LL;
+
+    while (off < total) {
+        ssize_t n = write(master_fd, p + off, total - off);
+        if (n < 0) {
+            if (errno == EINTR) {
+                if (timeout_ms > 0) {
+                    if (!has_deadline) {
+                        deadline = orbit_monotonic_ms() + (long long)timeout_ms;
+                        has_deadline = 1;
+                    } else if (orbit_monotonic_ms() >= deadline) {
+                        errno = ETIMEDOUT;
+                        return -1;
+                    }
+                }
+                continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (timeout_ms <= 0) {
+                    errno = ETIMEDOUT;
+                    return -1;
+                }
+                if (!has_deadline) {
+                    deadline = orbit_monotonic_ms() + (long long)timeout_ms;
+                    has_deadline = 1;
+                }
+                long long remaining = deadline - orbit_monotonic_ms();
+                if (remaining <= 0) {
+                    errno = ETIMEDOUT;
+                    return -1;
+                }
+                int wait_ms = (remaining < 50LL) ? (int)remaining : 50;
+                struct pollfd pfd;
+                pfd.fd = master_fd;
+                pfd.events = POLLOUT;
+                pfd.revents = 0;
+                int pret = poll(&pfd, 1, wait_ms);
+                if (pret < 0 && errno != EINTR) {
+                    return -1;
+                }
+                if (pret > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) && !(pfd.revents & POLLOUT)) {
+                    return -1;
+                }
+                if (orbit_monotonic_ms() >= deadline) {
+                    errno = ETIMEDOUT;
+                    return -1;
+                }
+                continue;
+            }
+            return -1;
+        }
+        if (n == 0) {
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+int orbit_pty_wait_nonblocking(int pid, int *out_exit_code) {
+    if (pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    int status = 0;
+    pid_t res;
+    do {
+        res = waitpid((pid_t)pid, &status, WNOHANG);
+    } while (res < 0 && errno == EINTR);
+
+    if (res == 0) {
+        return 0;
+    }
+    if (res < 0) {
+        return -1;
+    }
+
+    int code = 0;
+    if (WIFEXITED(status)) {
+        code = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        code = 128 + WTERMSIG(status);
+    }
+    if (out_exit_code != NULL) {
+        *out_exit_code = code;
+    }
+    return 1;
+}
+
+int orbit_pty_signal_group(int pid, int sig) {
+    if (pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (kill((pid_t)(-pid), sig) == 0) {
+        return 0;
+    }
+    if (errno == ESRCH) {
+        return kill((pid_t)pid, sig) == 0 ? 0 : -1;
+    }
+    return -1;
+}
+
+int orbit_pty_close(int fd) {
+    if (fd < 0) {
+        return 0;
+    }
+    return close(fd) == 0 ? 0 : -1;
+}
+
+int orbit_pty_read_proc_cwd(int pid, char *buf, int buf_len) {
+    if (pid <= 0 || buf == NULL || buf_len <= 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/cwd", pid);
+    ssize_t n = readlink(path, buf, (size_t)(buf_len - 1));
+    if (n < 0) {
+        return -1;
+    }
+    buf[n] = '\0';
+    return (int)n;
+}
+
+extern char **environ;
+
+char **orbit_get_environ(void) {
+    return environ;
+}

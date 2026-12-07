@@ -1,0 +1,44 @@
+# Environment & Secrets
+docker-compose.override.yml
+.env
+.env.*
+!.env.example
+.gh-config/
+.ssh/
+*.local.md
+
+# Node / Web Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+
+# Docs / VitePress
+docs/node_modules/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+
+# Android / Gradle
+android-app/.gradle/
+android-app/build/
+android-app/**/build/
+android-app/*.apk
+android-app/*.aab
+android-app/local.properties
+android-app/.cxx/
+
+# Backend & TUI / Gradle
+backend/.gradle/
+backend/.kotlin/
+backend/**/build/
+backend/**/.kotlin/
+tui-app/.gradle/
+tui-app/build/
+tui-app/.kotlin/
+
+# IDE / System
+.idea/
+.vscode/
+*.iml
+.DS_Store
+*.log

@@ -1,0 +1,75 @@
+name: Validate Web UI Project
+
+on:
+  workflow_call:
+    inputs:
+      run_frontend:
+        type: boolean
+        required: false
+        default: true
+      run_docs:
+        type: boolean
+        required: false
+        default: true
+  workflow_dispatch:
+
+jobs:
+  validate-frontend:
+    if: ${{ github.event_name != 'workflow_call' || inputs.run_frontend }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          cd frontend
+          npm ci
+
+      - name: Check code formatting (Prettier)
+        run: |
+          cd frontend
+          npx prettier --check "src/**/*.ts" "index.html"
+
+      - name: Lint code (ESLint)
+        run: |
+          cd frontend
+          npm run lint
+
+      - name: Build frontend (TypeScript Check & Vite Compilation)
+        run: |
+          cd frontend
+          npm run build
+
+  validate-docs:
+    if: ${{ github.event_name != 'workflow_call' || inputs.run_docs }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install dependencies
+        run: |
+          cd docs
+          npm ci
+
+      - name: Build documentation (VitePress)
+        run: |
+          cd docs
+          npm run build

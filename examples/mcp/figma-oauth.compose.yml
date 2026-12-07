@@ -1,0 +1,7 @@
+# Copy or merge into ~/.config/orbit/compose.override.yml to share host
+# Antigravity / MCP plugin OAuth secrets (e.g. Figma MCP plugin-secrets.json)
+# into the Orbit backend container.
+services:
+  backend:
+    volumes:
+      - ~/.config/antigravity:/home/ubuntu/.config/antigravity

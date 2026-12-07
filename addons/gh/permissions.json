@@ -1,0 +1,13 @@
+[
+  "command(gh)",
+  "custom(*)",
+  "custom(gh.*)",
+  "custom(gh.read*)",
+  "custom(gh.create*)",
+  "custom(gh.read)",
+  "custom(gh.create)",
+  "custom(gh.create({\"org\":\"*\",\"repo\":\"*\",\"pr\":\"*\"}))",
+  "custom(gh.read({\"org\":\"*\",\"repo\":\"*\",\"pr\":\"*\"}))",
+  "custom(gh.create({\"org\":\"\",\"repo\":\"\",\"pr\":\"*\"}))",
+  "custom(gh.read({\"org\":\"\",\"repo\":\"\",\"pr\":\"*\"}))"
+]

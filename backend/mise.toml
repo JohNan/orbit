@@ -1,0 +1,14 @@
+[tools]
+java = "21"
+
+[tasks.lint]
+description = "Run ktlint check"
+run = "./gradlew ktlintCheck"
+
+[tasks.test]
+description = "Run JVM and Linux X64 unit tests"
+run = "./gradlew jvmTest linuxX64Test"
+
+[tasks.build-native]
+description = "Build release native binary for Linux X64"
+run = "./gradlew linkReleaseExecutableLinuxX64"

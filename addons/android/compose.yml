@@ -1,0 +1,7 @@
+services:
+  backend:
+    volumes:
+      - android_home:/home/ubuntu/.android
+
+volumes:
+  android_home:

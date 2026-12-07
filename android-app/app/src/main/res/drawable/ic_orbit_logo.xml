@@ -1,0 +1,89 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <!-- Planet Core -->
+    <path
+        android:pathData="M 100,100 m -48,0 a 48,48 0 1,0 96,0 a 48,48 0 1,0 -96,0"
+        android:fillColor="#0F172A"
+        android:strokeWidth="4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="200"
+                android:endY="200"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#6366F1" />
+                <item android:offset="0.5" android:color="#8B5CF6" />
+                <item android:offset="1.0" android:color="#EC4899" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Orbital Ellipse Back (Dashed arc) -->
+    <path
+        android:pathData="M 30,100 C 30,65 170,65 170,100"
+        android:strokeWidth="5"
+        android:strokeAlpha="0.6"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="0"
+                android:startY="200"
+                android:endX="200"
+                android:endY="0"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#38BDF8" />
+                <item android:offset="0.7" android:color="#818CF8" />
+                <item android:offset="1.0" android:color="#C084FC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Orbital Ellipse Front (Solid Ring rotated -28 degrees) -->
+    <group
+        android:rotation="-28"
+        android:pivotX="100"
+        android:pivotY="100">
+        <path
+            android:pathData="M 100,100 m -76,0 a 76,26 0 1,0 152,0 a 76,26 0 1,0 -152,0"
+            android:strokeWidth="4.5">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:startX="0"
+                    android:startY="200"
+                    android:endX="200"
+                    android:endY="0"
+                    android:type="linear">
+                    <item android:offset="0.0" android:color="#38BDF8" />
+                    <item android:offset="0.7" android:color="#818CF8" />
+                    <item android:offset="1.0" android:color="#C084FC" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- Satellite Node on Orbit -->
+    <path
+        android:pathData="M 165,65 m -7,0 a 7,7 0 1,0 14,0 a 7,7 0 1,0 -14,0"
+        android:fillColor="#38BDF8"/>
+
+    <!-- Inner Terminal Icon '>' -->
+    <path
+        android:pathData="M 86,85 L 102,100 L 86,115"
+        android:strokeWidth="4.5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"/>
+
+    <!-- Inner Terminal Icon '_' -->
+    <path
+        android:pathData="M 108,115 L 124,115"
+        android:strokeWidth="4.5"
+        android:strokeColor="#EC4899"
+        android:strokeLineCap="round"/>
+</vector>

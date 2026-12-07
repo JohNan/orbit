@@ -1,0 +1,21 @@
+# Ignore Everything by Default
+*
+
+# Allow ONLY backend container inputs
+!entrypoint.sh
+!scripts
+!scripts/**
+!addons
+!addons/**
+!skills
+!skills/**
+!backend
+!backend/**
+backend/.gradle
+backend/.gradle/**
+backend/.kotlin
+backend/.kotlin/**
+backend/**/build
+backend/**/build/**
+backend/**/.kotlin
+backend/**/.kotlin/**

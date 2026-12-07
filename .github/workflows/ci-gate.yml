@@ -1,0 +1,143 @@
+name: CI Gate
+
+on:
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      docs: ${{ steps.filter.outputs.docs }}
+      android_lint: ${{ steps.filter.outputs.android_lint }}
+      android_debug: ${{ steps.filter.outputs.android_debug }}
+      tui: ${{ steps.filter.outputs.tui }}
+      server: ${{ steps.filter.outputs.server }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Determine changed components
+        id: filter
+        run: |
+          CHANGED_FILES=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD" || git diff --name-only HEAD~1 HEAD)
+          echo "Changed files:"
+          echo "$CHANGED_FILES"
+
+          FRONTEND=false
+          DOCS=false
+          ANDROID_LINT=false
+          ANDROID_DEBUG=false
+          TUI=false
+          SERVER=false
+
+          if echo "$CHANGED_FILES" | grep -qE '^(frontend/|\.github/workflows/validate\.yml$)'; then
+            FRONTEND=true
+          fi
+          if echo "$CHANGED_FILES" | grep -qE '^(docs/|\.github/workflows/validate\.yml$)'; then
+            DOCS=true
+          fi
+          if echo "$CHANGED_FILES" | grep -qE '^(android-app/|\.github/workflows/android-lint-test\.yml$)'; then
+            ANDROID_LINT=true
+          fi
+          if echo "$CHANGED_FILES" | grep -qE '^(android-app/|\.github/workflows/android-debug\.yml$)'; then
+            ANDROID_DEBUG=true
+          fi
+          if echo "$CHANGED_FILES" | grep -qE '^(tui-app/|\.github/workflows/tui-lint-test\.yml$)'; then
+            TUI=true
+          fi
+          if echo "$CHANGED_FILES" | grep -qE '^(backend/|Dockerfile$|entrypoint\.sh$|docker-compose\.yml$|scripts/|addons/|skills/|\.github/workflows/server-lint-test\.yml$)'; then
+            SERVER=true
+          fi
+
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "docs=$DOCS" >> "$GITHUB_OUTPUT"
+          echo "android_lint=$ANDROID_LINT" >> "$GITHUB_OUTPUT"
+          echo "android_debug=$ANDROID_DEBUG" >> "$GITHUB_OUTPUT"
+          echo "tui=$TUI" >> "$GITHUB_OUTPUT"
+          echo "server=$SERVER" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docs == 'true'
+    uses: ./.github/workflows/validate.yml
+    with:
+      run_frontend: ${{ needs.changes.outputs.frontend == 'true' }}
+      run_docs: ${{ needs.changes.outputs.docs == 'true' }}
+    secrets: inherit
+
+  android-lint-test:
+    needs: changes
+    if: needs.changes.outputs.android_lint == 'true'
+    uses: ./.github/workflows/android-lint-test.yml
+    secrets: inherit
+
+  android-debug:
+    needs: changes
+    if: needs.changes.outputs.android_debug == 'true'
+    uses: ./.github/workflows/android-debug.yml
+    secrets: inherit
+
+  tui-lint-test:
+    needs: changes
+    if: needs.changes.outputs.tui == 'true'
+    uses: ./.github/workflows/tui-lint-test.yml
+    secrets: inherit
+
+  server-lint-test:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    uses: ./.github/workflows/server-lint-test.yml
+    secrets: inherit
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs:
+      - changes
+      - validate
+      - android-lint-test
+      - android-debug
+      - tui-lint-test
+      - server-lint-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate workflow results
+        run: |
+          echo "changes: ${{ needs.changes.result }}"
+          echo "validate: ${{ needs.validate.result }}"
+          echo "android-lint-test: ${{ needs.android-lint-test.result }}"
+          echo "android-debug: ${{ needs.android-debug.result }}"
+          echo "tui-lint-test: ${{ needs.tui-lint-test.result }}"
+          echo "server-lint-test: ${{ needs.server-lint-test.result }}"
+
+          if [[ "${{ needs.changes.result }}" != "success" ]]; then
+            echo "::error::Path detection job did not succeed (result: ${{ needs.changes.result }})"
+            exit 1
+          fi
+
+          for result in \
+            "${{ needs.validate.result }}" \
+            "${{ needs.android-lint-test.result }}" \
+            "${{ needs.android-debug.result }}" \
+            "${{ needs.tui-lint-test.result }}" \
+            "${{ needs.server-lint-test.result }}"; do
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "::error::One or more required verification workflows failed or were cancelled (result: $result)"
+              exit 1
+            fi
+          done
+
+          echo "All applicable checks passed."

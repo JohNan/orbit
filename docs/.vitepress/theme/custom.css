@@ -1,0 +1,136 @@
+:root {
+  --vp-c-brand-1: #6366f1;
+  --vp-c-brand-2: #818cf8;
+  --vp-c-brand-3: #4f46e5;
+  --vp-c-brand-soft: rgba(99, 102, 241, 0.14);
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(135deg, #38bdf8 10%, #818cf8 50%, #f43f5e 100%);
+  
+  --vp-home-hero-image-filter: drop-shadow(0 0 45px rgba(99, 102, 241, 0.35));
+}
+
+.dark {
+  --vp-c-bg: #090d16;
+  --vp-c-bg-alt: #0d1322;
+  --vp-c-bg-elv: #141d33;
+  --vp-c-bg-soft: #111a2e;
+  
+  --vp-c-border: #1e293b;
+  --vp-c-divider: #1e293b;
+}
+
+/* Hero Badge */
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #a5b4fc;
+  font-size: 0.875rem;
+  font-weight: 500;
+  margin-bottom: 1.5rem;
+  letter-spacing: 0.02em;
+}
+
+.hero-badge .pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+  animation: orbit-pulse 2s infinite ease-in-out;
+}
+
+@keyframes orbit-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+/* Feature Cards Glow */
+.VPFeature {
+  border: 1px solid rgba(99, 102, 241, 0.15) !important;
+  background: radial-gradient(circle at top left, rgba(99, 102, 241, 0.06), transparent 70%), var(--vp-c-bg-soft) !important;
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease !important;
+}
+
+.VPFeature:hover {
+  transform: translateY(-4px);
+  border-color: rgba(129, 140, 248, 0.45) !important;
+  box-shadow: 0 12px 30px -10px rgba(99, 102, 241, 0.25) !important;
+}
+
+/* Mockup Terminal Box */
+.terminal-window {
+  border-radius: 10px;
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  margin: 2rem 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.terminal-header {
+  background: #1e293b;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.terminal-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.terminal-dot.red { background: #ef4444; }
+.terminal-dot.yellow { background: #f59e0b; }
+.terminal-dot.green { background: #10b981; }
+
+.terminal-title {
+  margin-left: auto;
+  margin-right: auto;
+  font-size: 0.8rem;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.terminal-body {
+  padding: 16px 20px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: #e2e8f0;
+}
+
+.terminal-prompt {
+  color: #38bdf8;
+  user-select: none;
+}
+
+.terminal-command {
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.terminal-comment {
+  color: #64748b;
+}
+
+.terminal-output {
+  color: #a5b4fc;
+}
+
+/* Custom Callout Highlights */
+.orbit-banner {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.1), rgba(129, 140, 248, 0.1));
+  border: 1px solid rgba(129, 140, 248, 0.3);
+  padding: 1.5rem;
+  border-radius: 12px;
+  margin: 1.5rem 0;
+}

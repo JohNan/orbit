@@ -1,0 +1,14 @@
+{
+  "name": "orbit-docs",
+  "version": "1.0.0",
+  "description": "Documentation and showcase website for Orbit - Headless Workspace & Terminal Companion",
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.3"
+  }
+}

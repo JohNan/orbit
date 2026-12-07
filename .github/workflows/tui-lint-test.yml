@@ -1,0 +1,54 @@
+name: TUI App Lint & Test
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+env:
+  GITHUB_ACTOR: ${{ github.actor }}
+  GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+  GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout Orbit repository
+        uses: actions/checkout@v7
+
+      - name: Checkout JohNan/kmp-terminal-emulator
+        id: checkout-kmp
+        uses: actions/checkout@v7
+        with:
+          repository: JohNan/kmp-terminal-emulator
+          path: kmp-terminal-emulator
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: ${{ github.head_ref || github.ref_name }}
+        continue-on-error: true
+
+      - name: Fallback to main branch for kmp-terminal-emulator if branch checkout failed
+        if: steps.checkout-kmp.outcome == 'failure'
+        uses: actions/checkout@v7
+        with:
+          repository: JohNan/kmp-terminal-emulator
+          path: kmp-terminal-emulator
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: main
+
+      - name: Setup sibling symlink for composite Gradle builds
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.."
+          ln -sfn "$GITHUB_WORKSPACE/kmp-terminal-emulator" "$GITHUB_WORKSPACE/../kmp-terminal-emulator"
+
+      - name: Setup mise
+        uses: jdx/mise-action@v4
+
+      - name: Run ktlint check, JVM tests, and Linux X64 native compile
+        run: |
+          cd tui-app
+          mise install
+          mise exec -- ./gradlew ktlintCheck jvmTest compileKotlinLinuxX64 --no-daemon

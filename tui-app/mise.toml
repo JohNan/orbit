@@ -1,0 +1,14 @@
+[tools]
+java = "21"
+
+[tasks.test]
+description = "Run TUI unit tests"
+run = "./gradlew jvmTest macosArm64Test"
+
+[tasks.build-native]
+description = "Build release native binary for macOS Arm64"
+run = "./gradlew linkReleaseExecutableMacosArm64"
+
+[tasks.lint]
+description = "Run ktlint check"
+run = "./gradlew ktlintCheck"

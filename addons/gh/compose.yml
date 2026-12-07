@@ -1,0 +1,7 @@
+services:
+  backend:
+    volumes:
+      - gh_config:/home/ubuntu/.config
+
+volumes:
+  gh_config:

@@ -1,0 +1,45 @@
+name: Android Debug Build
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+env:
+  GITHUB_ACTOR: ${{ github.actor }}
+  GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+  GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup mise
+        uses: jdx/mise-action@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          cd android-app
+          mise install
+          yes | mise exec -- sdkmanager --licenses || true
+          mise exec -- sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;35.0.0" || true
+
+      - name: Build Debug APK
+        run: |
+          cd android-app
+          mise install
+          VERSION_CODE=$(date +%s)
+          echo "Building Debug APK with orbit.versionCode=$VERSION_CODE"
+          mise exec -- ./gradlew assembleDebug -Porbit.versionCode="$VERSION_CODE" --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk

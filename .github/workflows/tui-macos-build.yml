@@ -1,0 +1,92 @@
+name: Build macOS TUI Binary
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  GITHUB_ACTOR: ${{ github.actor }}
+  GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+  GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+
+jobs:
+  build-macos:
+    name: Build macOS Arm64 Native Binary
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout Orbit repository
+        uses: actions/checkout@v7
+
+      - name: Checkout JohNan/kmp-terminal-emulator
+        id: checkout-kmp
+        uses: actions/checkout@v7
+        with:
+          repository: JohNan/kmp-terminal-emulator
+          path: kmp-terminal-emulator
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: ${{ github.head_ref || github.ref_name }}
+        continue-on-error: true
+
+      - name: Fallback to main branch for kmp-terminal-emulator if branch checkout failed
+        if: steps.checkout-kmp.outcome == 'failure'
+        uses: actions/checkout@v7
+        with:
+          repository: JohNan/kmp-terminal-emulator
+          path: kmp-terminal-emulator
+          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: main
+
+      - name: Setup sibling symlink for composite Gradle builds
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.."
+          ln -sfn "$GITHUB_WORKSPACE/kmp-terminal-emulator" "$GITHUB_WORKSPACE/../kmp-terminal-emulator"
+
+      - name: Setup mise
+        uses: jdx/mise-action@v4
+
+      - name: Build Release Native Executable (macosArm64)
+        run: |
+          cd tui-app
+          mise install
+          mise exec -- ./gradlew linkReleaseExecutableMacosArm64 --no-daemon
+          cp build/bin/macosArm64/releaseExecutable/orbit-tui.kexe build/bin/macosArm64/releaseExecutable/orbit-tui
+          chmod +x build/bin/macosArm64/releaseExecutable/orbit-tui
+
+      - name: Upload macOS Binary Artifact
+        id: upload-binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: orbit-tui-macos-arm64
+          path: tui-app/build/bin/macosArm64/releaseExecutable/orbit-tui
+          if-no-files-found: error
+
+      - name: Write Binary Summary
+        run: |
+          BINARY_PATH="tui-app/build/bin/macosArm64/releaseExecutable/orbit-tui"
+          FILE_SIZE=$(ls -lh "$BINARY_PATH" | awk '{print $5}')
+          SHA256=$(shasum -a 256 "$BINARY_PATH" | awk '{print $1}')
+          {
+            echo "## Orbit TUI macOS Binary (\`macosArm64\`)"
+            echo ""
+            echo "| Property | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Artifact** | [\`orbit-tui-macos-arm64\`](${{ steps.upload-binary.outputs.artifact-url }}) |"
+            echo "| **Binary Size** | \`$FILE_SIZE\` |"
+            echo "| **SHA-256** | \`$SHA256\` |"
+            echo "| **Branch / Ref** | \`${{ github.ref_name }}\` (\`${{ github.sha }}\`) |"
+            echo ""
+            echo "### Quick Start on macOS"
+            echo "\`\`\`bash"
+            echo "unzip orbit-tui-macos-arm64.zip"
+            echo "chmod +x orbit-tui"
+            echo "xattr -d com.apple.quarantine orbit-tui 2>/dev/null || true"
+            echo "./orbit-tui --url ws://localhost:7681"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

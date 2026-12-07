@@ -1,0 +1,44 @@
+services:
+  backend:
+    build:
+      context: .
+      args:
+        ORBIT_ADDONS: ${ORBIT_ADDONS:-}
+        ORBIT_SKILLS: ${ORBIT_SKILLS:-}
+    mem_limit: ${BACKEND_MEM_LIMIT:-12g}
+    memswap_limit: ${BACKEND_MEMSWAP_LIMIT:-16g}
+    ports:
+      - "${BACKEND_PORT:-7681}:7681"
+      - "${API_PORT:-7682}:7682"
+    volumes:
+      - ${WORKSPACE_DIR:-~/projects}:/workspace
+      - ~/.gemini:/home/ubuntu/.gemini
+    environment:
+      # Optional: Override Antigravity CLI defaults (leaves existing host settings.json untouched when empty)
+      - AGY_DEFAULT_MODEL=${AGY_DEFAULT_MODEL:-}
+      - ORBIT_TOOL_PERMISSION=${ORBIT_TOOL_PERMISSION:-}
+      - ORBIT_AUTO_UPDATE=${ORBIT_AUTO_UPDATE:-true}
+      - ORBIT_ADD_DIRS=${ORBIT_ADD_DIRS-/opt/orbit/addons:/opt/persona}
+      - ORBIT_PODMAN_ISOLATION=${ORBIT_PODMAN_ISOLATION:-}
+      # Optional: Auto-inject fine-grained PAT tokens based on workspace repository type
+      - GH_TOKEN_PERSONAL=${GH_TOKEN_PERSONAL:-}
+      - GH_TOKEN_ORG=${GH_TOKEN_ORG:-}
+      - GH_ORG_NAME=${GH_ORG_NAME:-}
+      # Optional: Server auth, CORS allowlist & session memory bounds
+      - ORBIT_AUTH_TOKEN=${ORBIT_AUTH_TOKEN:-}
+      - ORBIT_CORS_ORIGIN=${ORBIT_CORS_ORIGIN:-*}
+      - ORBIT_MAX_SCROLLBACK=${ORBIT_MAX_SCROLLBACK:-1000}
+      - ORBIT_MAX_IMAGE_MB=${ORBIT_MAX_IMAGE_MB:-16}
+      - ORBIT_WS_COMPRESSION=${ORBIT_WS_COMPRESSION:-true}
+      - ORBIT_DELTA_BUFFER_KB=${ORBIT_DELTA_BUFFER_KB:-256}
+    working_dir: /workspace
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    environment:
+      - BACKEND_HOST=${BACKEND_HOST:-backend}
+      - BACKEND_PORT=7681
+    depends_on:
+      - backend

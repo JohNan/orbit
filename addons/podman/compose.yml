@@ -1,0 +1,10 @@
+services:
+  backend:
+    cap_add:
+      - SYS_ADMIN
+    devices:
+      - /dev/fuse:/dev/fuse
+      - /dev/net/tun:/dev/net/tun
+    security_opt:
+      - seccomp=unconfined
+      - "apparmor=${ORBIT_PODMAN_APPARMOR:-unconfined}"
