@@ -49,7 +49,7 @@ jobs:
           ln -sfn "$GITHUB_WORKSPACE/kmp-terminal-emulator" "$GITHUB_WORKSPACE/../kmp-terminal-emulator"
 
       - name: Setup mise
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@v5
 
       - name: Build Release Native Executable (macosArm64)
         run: |
