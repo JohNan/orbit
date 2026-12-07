@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" width="100%" role="img" aria-labelledby="tr-title tr-desc" fill="none">
+  <title id="tr-title">GitHub Token Resolution Flow</title>
+  <desc id="tr-desc">Decision flow inside orbit-server WorkspaceResolver that inspects Git remotes and falls back to workspace name to export GH_TOKEN_ORG or GH_TOKEN_PERSONAL.</desc>
+  <defs>
+    <radialGradient id="tr-glow" cx="50%" cy="12%" r="60%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="tr-arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#818cf8"/>
+    </marker>
+    <marker id="tr-arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#10b981"/>
+    </marker>
+    <marker id="tr-arrow-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#38bdf8"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="898" height="538" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="1" y="1" width="898" height="538" rx="16" fill="url(#tr-glow)"/>
+
+  <!-- Step 1: WorkspaceResolver entry -->
+  <rect x="170" y="24" width="560" height="54" rx="12" fill="#141d33" stroke="#6366f1" stroke-opacity="0.55" stroke-width="1.4"/>
+  <text x="450" y="48" text-anchor="middle" class="mono" fill="#f1f5f9" font-size="14" font-weight="700">orbit-server (WorkspaceResolver)</text>
+  <text x="450" y="67" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">Inspects workspace directory /workspace/&lt;project&gt; on session start or restart</text>
+
+  <line x1="450" y1="78" x2="450" y2="108" stroke="#818cf8" stroke-width="1.75" marker-end="url(#tr-arrow-slate)"/>
+
+  <!-- Decision 1: Root has .git? -->
+  <rect x="330" y="112" width="240" height="38" rx="19" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.3"/>
+  <text x="450" y="135" text-anchor="middle" class="sans" fill="#38bdf8" font-size="13" font-weight="700">Root directory has .git?</text>
+
+  <!-- Branches from Decision 1 -->
+  <path d="M 330 131 L 230 131 L 230 176" stroke="#818cf8" stroke-width="1.6" marker-end="url(#tr-arrow-slate)"/>
+  <path d="M 570 131 L 670 131 L 670 176" stroke="#818cf8" stroke-width="1.6" marker-end="url(#tr-arrow-slate)"/>
+
+  <rect x="242" y="119" width="44" height="20" rx="10" fill="#141d33"/>
+  <text x="264" y="133" text-anchor="middle" class="sans" fill="#34d399" font-size="11" font-weight="600">Yes</text>
+
+  <rect x="614" y="119" width="40" height="20" rx="10" fill="#141d33"/>
+  <text x="634" y="133" text-anchor="middle" class="sans" fill="#f59e0b" font-size="11" font-weight="600">No</text>
+
+  <!-- Left Action: Read origin URL -->
+  <rect x="86" y="180" width="288" height="58" rx="11" fill="#0f172a" stroke="#1e293b" stroke-width="1.2"/>
+  <text x="230" y="205" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="13" font-weight="700">Read [remote "origin"] URL</text>
+  <text x="230" y="224" text-anchor="middle" class="mono" fill="#94a3b8" font-size="11">Supports HTTPS, SSH &amp; git worktrees</text>
+
+  <!-- Right Action: Scan child dirs -->
+  <rect x="526" y="180" width="288" height="58" rx="11" fill="#0f172a" stroke="#1e293b" stroke-width="1.2"/>
+  <text x="670" y="205" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="13" font-weight="700">Scan Non-Hidden Child Dirs</text>
+  <text x="670" y="224" text-anchor="middle" class="mono" fill="#94a3b8" font-size="11">Supports multi-repo workspace folders</text>
+
+  <!-- Converge to Decision 2 -->
+  <path d="M 230 238 L 230 264 L 450 264 L 450 284" stroke="#818cf8" stroke-width="1.6" marker-end="url(#tr-arrow-slate)"/>
+  <path d="M 670 238 L 670 264 L 450 264" stroke="#818cf8" stroke-width="1.6"/>
+
+  <!-- Decision 2: Match GH_ORG_NAME? -->
+  <rect x="190" y="288" width="520" height="54" rx="14" fill="#141d33" stroke="#818cf8" stroke-opacity="0.6" stroke-width="1.3"/>
+  <text x="450" y="311" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Case-insensitive remote owner matches GH_ORG_NAME?</text>
+  <text x="450" y="330" text-anchor="middle" class="sans" fill="#94a3b8" font-size="11.5">Falls back to workspace folder name if empty or uncloned</text>
+
+  <!-- Branches from Decision 2 -->
+  <path d="M 280 342 L 230 342 L 230 378" stroke="#10b981" stroke-width="1.75" marker-end="url(#tr-arrow-emerald)"/>
+  <path d="M 620 342 L 670 342 L 670 378" stroke="#38bdf8" stroke-width="1.75" marker-end="url(#tr-arrow-sky)"/>
+
+  <rect x="200" y="346" width="60" height="20" rx="10" fill="#0f172a" stroke="#10b981" stroke-opacity="0.4"/>
+  <text x="230" y="360" text-anchor="middle" class="sans" fill="#34d399" font-size="11" font-weight="700">Match</text>
+
+  <rect x="634" y="346" width="72" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.4"/>
+  <text x="670" y="360" text-anchor="middle" class="sans" fill="#38bdf8" font-size="11" font-weight="700">No Match</text>
+
+  <!-- Left Result: GH_TOKEN_ORG -->
+  <rect x="86" y="382" width="288" height="60" rx="11" fill="#0f172a" stroke="#10b981" stroke-opacity="0.55" stroke-width="1.3"/>
+  <text x="230" y="407" text-anchor="middle" class="mono" fill="#34d399" font-size="13.5" font-weight="700">Export GH_TOKEN = GH_TOKEN_ORG</text>
+  <text x="230" y="427" text-anchor="middle" class="mono" fill="#94a3b8" font-size="11">reason: root-remote | child-remote</text>
+
+  <!-- Right Result: GH_TOKEN_PERSONAL -->
+  <rect x="526" y="382" width="288" height="60" rx="11" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.3"/>
+  <text x="670" y="407" text-anchor="middle" class="mono" fill="#38bdf8" font-size="13.5" font-weight="700">Export GH_TOKEN = GH_TOKEN_PERSONAL</text>
+  <text x="670" y="427" text-anchor="middle" class="mono" fill="#94a3b8" font-size="11">reason: root-remote-personal | default</text>
+
+  <!-- Converge to Bottom Node -->
+  <path d="M 230 442 L 230 456 L 450 456 L 450 470" stroke="#818cf8" stroke-width="1.6" marker-end="url(#tr-arrow-slate)"/>
+  <path d="M 670 442 L 670 456 L 450 456" stroke="#818cf8" stroke-width="1.6"/>
+
+  <!-- Bottom Node -->
+  <rect x="130" y="474" width="640" height="44" rx="11" fill="#141d33" stroke="#334155" stroke-width="1.2"/>
+  <text x="450" y="501" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="12">Isolated GH_CONFIG_DIR (~/.config/gh_&lt;ws&gt;) + git credential.helper = !gh auth git-credential</text>
+</svg>

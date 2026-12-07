@@ -8,13 +8,14 @@ Orbit provides direct shell access inside its Docker environment. Because of thi
 
 > [!WARNING]
 > **CRITICAL SECURITY NOTICE**
-> Orbit exposes an interactive PTY over a WebSocket (`ttyd`). By design, this interface allows executing arbitrary shell commands inside the container. **Never expose Orbit's backend or frontend ports directly to the public internet without an encrypted, authenticated tunnel or VPN.**
+> Orbit exposes an interactive PTY over a WebSocket (`orbit-server`). By design, this interface allows executing arbitrary shell commands inside the container. **Never expose Orbit's backend or frontend ports directly to the public internet without an encrypted, authenticated tunnel or VPN.**
 
 ### Best Practices
 
-1. **Bind to Localhost**: Keep `7681` and `5173` bound to `127.0.0.1` on your host.
-2. **Container Isolation**: Mount only the necessary project directories into `/workspace`. Avoid mounting host root (`/`) or critical system paths (`/etc`, `~/.ssh`).
-3. **Protected Config Sharing**: Orbit symlinks `.gemini` and agent settings with scoped file permissions.
+1. **Bind to Localhost**: Keep `7681`, `7682`, and `5173` bound to `127.0.0.1` on your host.
+2. **Enable Server Auth & CORS Allowlist**: Set `ORBIT_AUTH_TOKEN` and restrict `ORBIT_CORS_ORIGIN` in `.env` so API and WebSocket handshakes require authentication.
+3. **Container Isolation**: Mount only the necessary project directories into `/workspace`. Avoid mounting host root (`/`) or critical system paths (`/etc`, `~/.ssh`).
+4. **Protected Config Sharing**: Mount your personal overlay (`~/.config/orbit/persona`) read-only (`:ro`) and keep `~/.gemini` scoped cleanly.
 
 ---
 

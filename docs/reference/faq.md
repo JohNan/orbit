@@ -9,7 +9,7 @@
 
 ### How does Orbit differ from standard SSH or VS Code Server?
 - **Lightweight & Terminal-Centric**: Orbit does not run a heavy Electron/Node IDE server. It delivers raw, ultra-responsive WebGL/Compose terminal buffers.
-- **Multiplexed tmux Engine**: Automatic per-workspace tmux session lifecycle management with persistence across disconnects.
+- **Native Persistent PTY Engine (`orbit-server`)**: Direct Kotlin/Native per-workspace PTY ownership with in-process `:terminal-core` reconnect hydration and detached `AgentState` reporting across disconnects.
 - **Smart Git PAT Routing**: Dynamic credential injection depending on repository ownership.
 - **Dedicated Android Companion**: Native Jetpack Compose terminal interface with mobile-optimized touch gesture handling and paste protection.
 
@@ -27,5 +27,5 @@ Yes. Deploy Orbit on your VPS using Docker Compose. For security, never open por
 
 ---
 
-### How do I add custom agent CLI tools?
-Install your toolchain inside `Dockerfile` or mount it from your host. Set the `DEFAULT_CLI` environment variable in `docker-compose.yml` or pass `?arg=<workspace>&arg=<custom_cli>` in the connection URL.
+### How do I add custom agent CLI tools or runtime toolchains?
+Enable built-in toolchains via `ORBIT_ADDONS` (or `./scripts/orbit-init.sh`), mount custom startup scripts under `~/.config/orbit/entrypoint.d/`, or create a new module under `addons/`. To point `orbit-server` at a custom agent CLI binary, set `ORBIT_AGY_BIN` in `.env` (or pass `?arg=<workspace>&arg=<custom_cli>` when connecting). See [Addons & Customization](/guide/addons-and-customization) for details.
