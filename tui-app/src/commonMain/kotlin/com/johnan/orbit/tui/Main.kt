@@ -1,5 +1,7 @@
 package com.johnan.orbit.tui
 
+import com.johnan.orbit.tui.clipboard.buildOsc52Sequence
+import com.johnan.orbit.tui.clipboard.writeSystemClipboard
 import com.johnan.orbit.tui.config.CliArgsParser
 import com.johnan.orbit.tui.config.TuiSettingsRepository
 import com.johnan.orbit.tui.state.OrbitTuiController
@@ -10,8 +12,11 @@ import com.johnan.terminal.tui.TuiSurface
 import com.johnan.terminal.tui.createPlatformTerminalIo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 
@@ -35,11 +40,18 @@ fun main(args: Array<String>) {
     val appScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     runBlocking {
+        val pendingOsc52 = Channel<String>(Channel.UNLIMITED)
         val controller =
             OrbitTuiController(
                 settingsRepository = settingsRepo,
                 initialSettings = settings,
                 coroutineScope = appScope,
+                onCopyToClipboard = { text ->
+                    pendingOsc52.trySend(buildOsc52Sequence(text))
+                    appScope.launch(Dispatchers.IO) {
+                        writeSystemClipboard(text)
+                    }
+                },
             )
 
         terminalIo.enterRawTuiMode()
@@ -99,6 +111,12 @@ fun main(args: Array<String>) {
                     if (fullOutput.isNotEmpty()) {
                         terminalIo.writeStdout(fullOutput)
                     }
+                }
+
+                // Drain any pending OSC 52 clipboard sequences to the host terminal
+                while (true) {
+                    val seq = pendingOsc52.tryReceive().getOrNull() ?: break
+                    terminalIo.writeStdout(seq)
                 }
 
                 yield()

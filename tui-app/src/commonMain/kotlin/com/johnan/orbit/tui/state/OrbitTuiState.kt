@@ -5,6 +5,7 @@ import com.johnan.orbit.tui.config.TuiSettings
 import com.johnan.orbit.tui.network.RemoteSessionStatus
 import com.johnan.terminal.core.ScreenBuffer
 import com.johnan.terminal.core.TerminalScreenState
+import com.johnan.terminal.core.TerminalSelection
 
 /**
  * Connection lifecycle states for an individual workspace tab.
@@ -28,6 +29,8 @@ data class WorkspaceTabState(
     val terminalState: TerminalScreenState = TerminalScreenState.from(ScreenBuffer(24, 80)),
     val hasAttention: Boolean = false,
     val scrollOffset: Int = 0,
+    val selection: TerminalSelection? = null,
+    val isSelecting: Boolean = false,
 )
 
 /**
@@ -131,6 +134,7 @@ data class OrbitTuiState(
     val shouldQuit: Boolean = false,
     val terminalCols: Int = 80,
     val terminalRows: Int = 24,
+    val statusNotice: String? = null,
 ) {
     val activeTab: WorkspaceTabState?
         get() = tabs.find { it.id == activeWorkspaceId } ?: tabs.firstOrNull()

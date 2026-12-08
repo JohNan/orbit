@@ -8,20 +8,31 @@ import com.johnan.orbit.tui.network.WorkspaceClient
 import com.johnan.orbit.tui.network.WorkspaceDiscoveryResult
 import com.johnan.orbit.tui.ui.resolveTabBarClick
 import com.johnan.terminal.core.MouseTrackingMode
+import com.johnan.terminal.core.Osc52Policy
 import com.johnan.terminal.core.ScreenBuffer
 import com.johnan.terminal.core.TerminalEmulator
 import com.johnan.terminal.core.TerminalScreenState
+import com.johnan.terminal.core.TerminalSelection
+import com.johnan.terminal.core.TerminalSelectionLogic
 import com.johnan.terminal.core.terminalConfig
 import com.johnan.terminal.tui.TuiEvent
 import com.johnan.terminal.tui.TuiInputParser
 import com.johnan.terminal.tui.TuiKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
+import kotlin.time.TimeSource
+
+private fun defaultMonotonicClock(): () -> Long {
+    val mark = TimeSource.Monotonic.markNow()
+    return { mark.elapsedNow().inWholeMilliseconds }
+}
 
 /**
  * Controller orchestrating state transitions, workspace sessions, input parsing,
@@ -46,6 +57,9 @@ class OrbitTuiController(
     var onInputSent: ((workspaceId: String, data: String) -> Unit)? = null,
     private val workspaceDiscoveryLister: (suspend () -> WorkspaceDiscoveryResult)? = null,
     private val sessionRestarter: (suspend (String) -> Boolean)? = null,
+    private val onCopyToClipboard: ((String) -> Unit)? = null,
+    private val clockMs: () -> Long = defaultMonotonicClock(),
+    private val statusNoticeDurationMs: Long = 2500L,
 ) {
     private class WorkspaceSession(
         val workspaceId: String,
@@ -55,6 +69,22 @@ class OrbitTuiController(
     )
 
     private val sessions = mutableMapOf<String, WorkspaceSession>()
+
+    private var dragAnchorAbsRow: Int = 0
+    private var dragAnchorCol: Int = 0
+    private var dragStartViewportRow: Int = 0
+    private var dragStartViewportCol: Int = 0
+    private var hasDraggedSelection: Boolean = false
+    private var lastClickMs: Long = 0L
+    private var lastClickAbsRow: Int = -1
+    private var lastClickCol: Int = -1
+    private var clickStreak: Int = 0
+
+    @Volatile
+    private var statusNoticeJob: Job? = null
+
+    @Volatile
+    private var statusNoticeId: Long = 0L
 
     internal fun getEmulator(workspaceId: String): TerminalEmulator? = sessions[workspaceId]?.emulator
 
@@ -112,6 +142,7 @@ class OrbitTuiController(
                         initialRows = emuRows
                         initialCols = emuCols
                         maxScrollback = 1000
+                        osc52Policy = Osc52Policy.ALWAYS_ALLOW
                         kittyGraphicsEnabled = true
                         maxImageMemoryBytes = 32 * 1024 * 1024
                     },
@@ -234,6 +265,17 @@ class OrbitTuiController(
             },
         )
 
+        // 6. Remote OSC 52 clipboard events
+        jobs.add(
+            coroutineScope.launch {
+                emulator.clipboardEvents.collect { text ->
+                    if (workspaceId == _state.value.activeWorkspaceId && text.isNotEmpty()) {
+                        copyTextToClipboard(text)
+                    }
+                }
+            },
+        )
+
         session.jobs = jobs
         sessions[workspaceId] = session
 
@@ -270,6 +312,7 @@ class OrbitTuiController(
      * Selects an active tab by [workspaceId] and clears its attention indicator.
      */
     fun selectTab(workspaceId: String) {
+        hasDraggedSelection = false
         val previousId = _state.value.activeWorkspaceId
         if (previousId != null && previousId != workspaceId) {
             sessions[previousId]?.emulator?.reportFocusChanged(false)
@@ -280,7 +323,13 @@ class OrbitTuiController(
                 activeWorkspaceId = workspaceId,
                 tabs =
                     current.tabs.map { tab ->
-                        if (tab.id == workspaceId) tab.copy(hasAttention = false, scrollOffset = 0) else tab
+                        if (tab.id == workspaceId) {
+                            tab.copy(hasAttention = false, scrollOffset = 0, isSelecting = false)
+                        } else if (tab.isSelecting) {
+                            tab.copy(isSelecting = false)
+                        } else {
+                            tab
+                        }
                     },
             )
         }
@@ -331,6 +380,7 @@ class OrbitTuiController(
      * Closes the active workspace tab and disposes its connection session.
      */
     fun closeActiveWorkspace() {
+        hasDraggedSelection = false
         val activeId = _state.value.activeWorkspaceId ?: return
         val currentTabs = _state.value.tabs
         if (currentTabs.isEmpty()) return
@@ -497,11 +547,90 @@ class OrbitTuiController(
     }
 
     /**
+     * Copies [text] via [onCopyToClipboard] and displays a transient status bar notice.
+     */
+    fun copyTextToClipboard(text: String) {
+        if (text.isEmpty()) return
+        onCopyToClipboard?.invoke(text)
+        val unit = if (text.length == 1) "char" else "chars"
+        val notice = "Copied ${text.length} $unit"
+        val noticeId = ++statusNoticeId
+        _state.update { it.copy(statusNotice = notice) }
+        statusNoticeJob?.cancel()
+        if (statusNoticeDurationMs > 0) {
+            statusNoticeJob =
+                coroutineScope.launch {
+                    delay(statusNoticeDurationMs)
+                    if (statusNoticeId == noticeId) {
+                        _state.update { current ->
+                            if (current.statusNotice == notice) current.copy(statusNotice = null) else current
+                        }
+                    }
+                }
+        }
+    }
+
+    /**
+     * Extracts and copies the active tab's text selection to the clipboard, returning `true` if copied.
+     */
+    fun copyActiveSelection(): Boolean {
+        val activeTab = _state.value.activeTab ?: return false
+        val sel = activeTab.selection ?: return false
+        val text = sel.extractText(activeTab.terminalState)
+        return if (text.isNotEmpty()) {
+            copyTextToClipboard(text)
+            true
+        } else {
+            false
+        }
+    }
+
+    /**
+     * Clears any active or in-progress text selection on [workspaceId].
+     */
+    fun clearTabSelection(workspaceId: String? = _state.value.activeWorkspaceId) {
+        val targetId = workspaceId ?: return
+        _state.update { current ->
+            current.copy(
+                tabs =
+                    current.tabs.map { tab ->
+                        if (tab.id == targetId && (tab.selection != null || tab.isSelecting)) {
+                            tab.copy(selection = null, isSelecting = false)
+                        } else {
+                            tab
+                        }
+                    },
+            )
+        }
+    }
+
+    private fun updateTabSelection(
+        workspaceId: String,
+        selection: TerminalSelection?,
+        isSelecting: Boolean,
+    ) {
+        _state.update { current ->
+            current.copy(
+                tabs =
+                    current.tabs.map { tab ->
+                        if (tab.id == workspaceId) {
+                            tab.copy(selection = selection, isSelecting = isSelecting)
+                        } else {
+                            tab
+                        }
+                    },
+            )
+        }
+    }
+
+    /**
      * Opens the Add Workspace modal and initiates discovery of available workspaces.
      */
     fun openAddWorkspaceModal() {
+        hasDraggedSelection = false
         _state.update {
             it.copy(
+                tabs = it.tabs.map { tab -> if (tab.isSelecting) tab.copy(isSelecting = false) else tab },
                 addWorkspaceModal =
                     AddWorkspaceModalState(
                         customName = "",
@@ -516,9 +645,11 @@ class OrbitTuiController(
      * Opens the Settings modal initialized with current settings.
      */
     fun openSettingsModal() {
+        hasDraggedSelection = false
         val s = _state.value.settings
         _state.update {
             it.copy(
+                tabs = it.tabs.map { tab -> if (tab.isSelecting) tab.copy(isSelecting = false) else tab },
                 settingsModal =
                     SettingsModalState(
                         serverUrl = s.serverUrl,
@@ -758,6 +889,7 @@ class OrbitTuiController(
         }
 
         when (event.char?.lowercaseChar()) {
+            'c' -> copyActiveSelection()
             'n' -> openAddWorkspaceModal()
             's' -> openSettingsModal()
             'x' -> closeActiveWorkspace()
@@ -796,6 +928,21 @@ class OrbitTuiController(
         when (event) {
             is TuiEvent.Key -> {
                 if (event.eventType != 3) {
+                    val activeTab = _state.value.activeTab
+                    if (activeTab?.selection != null) {
+                        if (event.ctrl && event.shift && event.char?.lowercaseChar() == 'c') {
+                            copyActiveSelection()
+                            return
+                        }
+                        if (event.key == TuiKey.ESCAPE && !event.ctrl && !event.alt && !event.shift) {
+                            clearTabSelection(activeTab.id)
+                            return
+                        }
+                        if (!(event.ctrl && (event.char == 'o' || event.char == 'O'))) {
+                            clearTabSelection(activeTab.id)
+                        }
+                    }
+
                     // Ctrl+O arms leader mode
                     if (event.ctrl && (event.char == 'o' || event.char == 'O')) {
                         _state.update { it.copy(isLeaderArmed = true) }
@@ -845,6 +992,7 @@ class OrbitTuiController(
                 }
             }
             is TuiEvent.Paste -> {
+                clearTabSelection()
                 resetActiveTabScrollOffset()
                 val session = getActiveSession() ?: return
                 val payload =
@@ -859,8 +1007,20 @@ class OrbitTuiController(
                 }
             }
             is TuiEvent.Mouse -> {
-                // Row 0 click hit-testing
-                if (event.row == 0 && !event.released && !event.wheelUp && !event.wheelDown) {
+                val viewportHeight = (_state.value.terminalRows - 2).coerceAtLeast(1)
+                val activeTab = _state.value.activeTab
+
+                // Row 0 click hit-testing (only when not actively dragging a selection)
+                if (
+                    activeTab?.isSelecting != true &&
+                    event.row == 0 &&
+                    !event.released &&
+                    !event.isMotion &&
+                    !event.wheelUp &&
+                    !event.wheelDown &&
+                    event.baseButton == 0
+                ) {
+                    clearTabSelection()
                     when (val action = resolveTabBarClick(_state.value, event.col, _state.value.terminalCols)) {
                         is TabBarClickAction.SelectTab -> selectTab(action.workspaceId)
                         is TabBarClickAction.OpenAddModal -> openAddWorkspaceModal()
@@ -870,26 +1030,139 @@ class OrbitTuiController(
                     return
                 }
 
-                // Mouse wheel in terminal viewport
                 val session = getActiveSession() ?: return
-                if (event.wheelUp) {
+
+                // Mouse wheel in terminal viewport
+                if (event.wheelUp || event.wheelDown) {
                     if (session.emulator.mouseTrackingMode != MouseTrackingMode.None) {
-                        val sgr = "\u001b[<64;${event.col + 1};${event.row + 1}M"
+                        val remoteRow = (event.row - 1).coerceIn(0, viewportHeight - 1) + 1
+                        val remoteCol = event.col.coerceAtLeast(0) + 1
+                        val wheelBtn = if (event.wheelUp) 64 else 65
+                        val sgr = "\u001b[<$wheelBtn;$remoteCol;${remoteRow}M"
                         onInputSent?.invoke(session.workspaceId, sgr)
                         coroutineScope.launch { session.client.sendInput(sgr) }
-                    } else {
-                        val activeTab = _state.value.activeTab ?: return
-                        val maxScroll = activeTab.terminalState.scrollback.size
-                        updateTabScrollOffset(activeTab.id, (activeTab.scrollOffset + 3).coerceAtMost(maxScroll))
+                    } else if (activeTab != null) {
+                        val newOffset =
+                            if (event.wheelUp) {
+                                val maxScroll = activeTab.terminalState.scrollback.size
+                                (activeTab.scrollOffset + 3).coerceAtMost(maxScroll)
+                            } else {
+                                (activeTab.scrollOffset - 3).coerceAtLeast(0)
+                            }
+                        updateTabScrollOffset(activeTab.id, newOffset)
                     }
-                } else if (event.wheelDown) {
-                    if (session.emulator.mouseTrackingMode != MouseTrackingMode.None) {
-                        val sgr = "\u001b[<65;${event.col + 1};${event.row + 1}M"
+                    return
+                }
+
+                // Left button selection / click handling
+                if (event.baseButton == 0) {
+                    if (activeTab == null) return
+                    val viewportRow = (event.row - 1).coerceIn(0, viewportHeight - 1)
+                    val maxCol = (activeTab.terminalState.cols - 1).coerceAtLeast(0)
+                    val viewportCol = event.col.coerceIn(0, maxCol)
+                    val startLine = maxOf(0, activeTab.terminalState.scrollback.size - activeTab.scrollOffset)
+                    val absRow = startLine + viewportRow
+
+                    if (!event.released && !event.isMotion) {
+                        if (event.row !in 1 until (_state.value.terminalRows - 1)) return
+                        val now = clockMs()
+                        if (now - lastClickMs <= 400L && absRow == lastClickAbsRow && viewportCol == lastClickCol) {
+                            clickStreak = if (clickStreak >= 3) 1 else clickStreak + 1
+                        } else {
+                            clickStreak = 1
+                        }
+                        lastClickMs = now
+                        lastClickAbsRow = absRow
+                        lastClickCol = viewportCol
+
+                        when (clickStreak) {
+                            2 -> {
+                                val rowCells =
+                                    if (absRow < activeTab.terminalState.scrollback.size) {
+                                        activeTab.terminalState.scrollback.getOrNull(absRow)
+                                    } else {
+                                        activeTab.terminalState.rows.getOrNull(absRow - activeTab.terminalState.scrollback.size)
+                                    }
+                                if (rowCells != null) {
+                                    val bounds = TerminalSelectionLogic.findWordBounds(rowCells, viewportCol)
+                                    if (!bounds.isEmpty()) {
+                                        updateTabSelection(
+                                            activeTab.id,
+                                            TerminalSelection(absRow, bounds.first, absRow, bounds.last),
+                                            isSelecting = false,
+                                        )
+                                        copyActiveSelection()
+                                    }
+                                }
+                                return
+                            }
+                            3 -> {
+                                updateTabSelection(
+                                    activeTab.id,
+                                    TerminalSelection(absRow, 0, absRow, maxCol),
+                                    isSelecting = false,
+                                )
+                                copyActiveSelection()
+                                return
+                            }
+                            else -> {
+                                dragAnchorAbsRow = absRow
+                                dragAnchorCol = viewportCol
+                                dragStartViewportRow = viewportRow
+                                dragStartViewportCol = viewportCol
+                                hasDraggedSelection = false
+                                updateTabSelection(activeTab.id, selection = null, isSelecting = true)
+                                return
+                            }
+                        }
+                    }
+
+                    if (event.isMotion && !event.released) {
+                        if (activeTab.isSelecting) {
+                            hasDraggedSelection = true
+                            updateTabSelection(
+                                activeTab.id,
+                                TerminalSelection(dragAnchorAbsRow, dragAnchorCol, absRow, viewportCol),
+                                isSelecting = true,
+                            )
+                        }
+                        return
+                    }
+
+                    if (event.released) {
+                        if (activeTab.isSelecting) {
+                            val dragged = hasDraggedSelection || absRow != dragAnchorAbsRow || viewportCol != dragAnchorCol
+                            if (dragged) {
+                                clickStreak = 0
+                                val finalSel = TerminalSelection(dragAnchorAbsRow, dragAnchorCol, absRow, viewportCol)
+                                updateTabSelection(activeTab.id, selection = finalSel, isSelecting = false)
+                                copyActiveSelection()
+                            } else {
+                                updateTabSelection(activeTab.id, selection = null, isSelecting = false)
+                                if (session.emulator.mouseTrackingMode != MouseTrackingMode.None && !event.shift) {
+                                    val remoteCol = dragStartViewportCol + 1
+                                    val remoteRow = dragStartViewportRow + 1
+                                    val sgr = "\u001b[<0;$remoteCol;${remoteRow}M\u001b[<0;$remoteCol;${remoteRow}m"
+                                    onInputSent?.invoke(session.workspaceId, sgr)
+                                    coroutineScope.launch { session.client.sendInput(sgr) }
+                                }
+                            }
+                        }
+                        return
+                    }
+                }
+
+                // Middle / Right button forwarding
+                if (event.baseButton == 1 || event.baseButton == 2) {
+                    if (session.emulator.mouseTrackingMode != MouseTrackingMode.None &&
+                        event.row in 1 until (_state.value.terminalRows - 1)
+                    ) {
+                        val remoteRow = (event.row - 1).coerceIn(0, viewportHeight - 1) + 1
+                        val remoteCol = event.col.coerceAtLeast(0) + 1
+                        val term = if (event.released) 'm' else 'M'
+                        val sgr = "\u001b[<${event.button};$remoteCol;$remoteRow$term"
                         onInputSent?.invoke(session.workspaceId, sgr)
                         coroutineScope.launch { session.client.sendInput(sgr) }
-                    } else {
-                        val activeTab = _state.value.activeTab ?: return
-                        updateTabScrollOffset(activeTab.id, (activeTab.scrollOffset - 3).coerceAtLeast(0))
                     }
                 }
             }

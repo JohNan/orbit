@@ -415,6 +415,33 @@ object OrbitTuiScreen {
             }
         }
 
+        // Overlay active text selection highlight
+        val selection = activeTab.selection
+        if (selection != null) {
+            val startLine = maxOf(0, activeTab.terminalState.scrollback.size - activeTab.scrollOffset)
+            for (r in 1 until endViewportRow) {
+                val absRow = startLine + (r - 1)
+                for (c in 0 until surface.cols) {
+                    if (selection.contains(absRow, c)) {
+                        val cp = surface.getCodepoint(r, c)
+                        surface.setCell(
+                            row = r,
+                            col = c,
+                            char = if (cp == 0) ' ' else surface.getChar(r, c),
+                            fgRgb = 0xFFFFFF,
+                            bgRgb = 0x3730A3,
+                            style = surface.getStyle(r, c),
+                            codepoint = cp,
+                            underlineRgb = surface.getUnderlineRgb(r, c),
+                            hyperlinkUrl = surface.getHyperlink(r, c),
+                            extraCluster = if (cp == 0) null else surface.getExtraCluster(r, c),
+                            kittyPlaceholderInfo = surface.getKittyPlaceholderInfo(r, c),
+                        )
+                    }
+                }
+            }
+        }
+
         // Show compact connection status overlay when not connected
         if (activeTab.status != ConnectionStatus.CONNECTED) {
             val statusText =
@@ -486,28 +513,56 @@ object OrbitTuiScreen {
             val shortcuts = " Ctrl+O: Menu | [n] New | [t] Next | [s] Settings | [q] Quit "
             surface.drawText(statusRow, 0, shortcuts, fgRgb = 0xE2E8F0, bgRgb = 0x0F172A)
 
-            val cwd =
-                state.activeTab
-                    ?.terminalState
-                    ?.currentWorkingDirectory
-                    ?.takeIf { it.isNotBlank() }
-            val fullSummary =
-                if (cwd != null) {
-                    "$cwd | ${state.settings.serverUrl} | ${state.settings.theme}"
-                } else {
-                    "${state.settings.serverUrl} | ${state.settings.theme}"
-                }
             val availableRightWidth = surface.cols - shortcuts.length - 4
-            val rightSummary =
-                when {
-                    fullSummary.length <= availableRightWidth -> fullSummary
-                    cwd != null && cwd.length <= availableRightWidth -> cwd
-                    cwd != null && availableRightWidth > 1 -> "…" + cwd.takeLast(availableRightWidth - 1)
-                    else -> null
+            val noticeText = state.statusNotice?.let { " ✓ $it " }
+            val selectionHint = " Selection: Ctrl+Shift+C copy | Esc clear "
+            when {
+                noticeText != null && surface.cols >= noticeText.length + 2 -> {
+                    val rightCol = (surface.cols - noticeText.length - 1).coerceAtLeast(0)
+                    surface.drawText(
+                        statusRow,
+                        rightCol,
+                        noticeText,
+                        fgRgb = 0xFFFFFF,
+                        bgRgb = 0x059669,
+                        style = TuiCellStyle.BOLD,
+                    )
                 }
-            if (rightSummary != null) {
-                val rightCol = surface.cols - rightSummary.length - 2
-                surface.drawText(statusRow, rightCol, rightSummary, fgRgb = 0x64748B, bgRgb = 0x0F172A)
+                noticeText == null && state.activeTab?.selection != null && availableRightWidth >= selectionHint.length -> {
+                    val rightCol = surface.cols - selectionHint.length - 2
+                    surface.drawText(
+                        statusRow,
+                        rightCol,
+                        selectionHint,
+                        fgRgb = 0xE0E7FF,
+                        bgRgb = 0x3730A3,
+                        style = TuiCellStyle.BOLD,
+                    )
+                }
+                else -> {
+                    val cwd =
+                        state.activeTab
+                            ?.terminalState
+                            ?.currentWorkingDirectory
+                            ?.takeIf { it.isNotBlank() }
+                    val fullSummary =
+                        if (cwd != null) {
+                            "$cwd | ${state.settings.serverUrl} | ${state.settings.theme}"
+                        } else {
+                            "${state.settings.serverUrl} | ${state.settings.theme}"
+                        }
+                    val rightSummary =
+                        when {
+                            fullSummary.length <= availableRightWidth -> fullSummary
+                            cwd != null && cwd.length <= availableRightWidth -> cwd
+                            cwd != null && availableRightWidth > 1 -> "…" + cwd.takeLast(availableRightWidth - 1)
+                            else -> null
+                        }
+                    if (rightSummary != null) {
+                        val rightCol = surface.cols - rightSummary.length - 2
+                        surface.drawText(statusRow, rightCol, rightSummary, fgRgb = 0x64748B, bgRgb = 0x0F172A)
+                    }
+                }
             }
         }
     }
