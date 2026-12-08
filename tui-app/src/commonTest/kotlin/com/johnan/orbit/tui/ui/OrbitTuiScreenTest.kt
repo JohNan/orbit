@@ -14,6 +14,7 @@ import com.johnan.terminal.core.CursorShape
 import com.johnan.terminal.core.KITTY_PLACEHOLDER_CODEPOINT
 import com.johnan.terminal.core.TerminalCell
 import com.johnan.terminal.core.TerminalScreenState
+import com.johnan.terminal.core.TerminalSelection
 import com.johnan.terminal.tui.TuiSurface
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -511,5 +512,99 @@ class OrbitTuiScreenTest {
         val compactRow = compactSurface.extractRowText(23)
         assertTrue(compactRow.contains("[r] Reconnect"))
         assertTrue(compactRow.contains("[R] Restart"))
+    }
+
+    @Test
+    fun testRenderViewportOverlaysSelectionHighlight() {
+        val surface = TuiSurface(rows = 6, cols = 20)
+        val row0 = "Hello World".map { TerminalCell(char = it) }.toTypedArray()
+        val screenState =
+            TerminalScreenState(
+                rows = listOf(row0),
+                cols = 20,
+                terminalRows = 4,
+                cursorRow = 0,
+                cursorCol = 0,
+                cursorVisible = false,
+                scrollback = emptyList(),
+            )
+        val state =
+            OrbitTuiState(
+                tabs =
+                    listOf(
+                        WorkspaceTabState(
+                            id = "ws-1",
+                            name = "ws-1",
+                            status = ConnectionStatus.CONNECTED,
+                            terminalState = screenState,
+                            selection = TerminalSelection(0, 0, 0, 4),
+                        ),
+                    ),
+                activeWorkspaceId = "ws-1",
+                terminalCols = 20,
+                terminalRows = 6,
+            )
+
+        OrbitTuiScreen.render(state, surface)
+
+        for (c in 0..4) {
+            assertEquals(0xFFFFFF, surface.getFgRgb(1, c))
+            assertEquals(0x3730A3, surface.getBgRgb(1, c))
+        }
+        assertTrue(surface.getBgRgb(1, 6) != 0x3730A3)
+    }
+
+    @Test
+    fun testRenderStatusBarShowsStatusNoticeAndSelectionHint() {
+        val surface = TuiSurface(rows = 24, cols = 120)
+        val noticeState =
+            OrbitTuiState(
+                statusNotice = "Copied 5 chars",
+                terminalCols = 120,
+                terminalRows = 24,
+            )
+
+        OrbitTuiScreen.render(noticeState, surface)
+        val noticeRow = surface.extractRowText(23)
+        val expectedNotice = " ✓ Copied 5 chars "
+        assertTrue(noticeRow.contains(expectedNotice))
+        val noticeStart = noticeRow.indexOf(expectedNotice)
+        assertEquals(0xFFFFFF, surface.getFgRgb(23, noticeStart + 1))
+        assertEquals(0x059669, surface.getBgRgb(23, noticeStart + 1))
+
+        val selectionState =
+            OrbitTuiState(
+                tabs =
+                    listOf(
+                        WorkspaceTabState(
+                            id = "ws-1",
+                            name = "ws-1",
+                            status = ConnectionStatus.CONNECTED,
+                            selection = TerminalSelection(0, 0, 0, 4),
+                        ),
+                    ),
+                activeWorkspaceId = "ws-1",
+                terminalCols = 120,
+                terminalRows = 24,
+            )
+
+        OrbitTuiScreen.render(selectionState, surface)
+        val selRow = surface.extractRowText(23)
+        val expectedHint = " Selection: Ctrl+Shift+C copy | Esc clear "
+        assertTrue(selRow.contains(expectedHint))
+        val hintStart = selRow.indexOf(expectedHint)
+        assertEquals(0xE0E7FF, surface.getFgRgb(23, hintStart + 1))
+        assertEquals(0x3730A3, surface.getBgRgb(23, hintStart + 1))
+
+        // Standard 80-column terminal must still render transient copy notice
+        val narrowSurface = TuiSurface(rows = 24, cols = 80)
+        val narrowNoticeState =
+            OrbitTuiState(
+                statusNotice = "Copied 5 chars",
+                terminalCols = 80,
+                terminalRows = 24,
+            )
+        OrbitTuiScreen.render(narrowNoticeState, narrowSurface)
+        assertTrue(narrowSurface.extractRowText(23).contains(expectedNotice))
     }
 }

@@ -5,6 +5,7 @@ import com.johnan.orbit.tui.config.TuiSettingsRepository
 import com.johnan.orbit.tui.network.RemoteSessionStatus
 import com.johnan.orbit.tui.network.WorkspaceClient
 import com.johnan.orbit.tui.network.WorkspaceDiscoveryResult
+import com.johnan.terminal.core.TerminalSelection
 import com.johnan.terminal.tui.TuiEvent
 import com.johnan.terminal.tui.TuiInputParser
 import com.johnan.terminal.tui.TuiKey
@@ -26,6 +27,8 @@ class OrbitTuiControllerTest {
         scope: kotlinx.coroutines.CoroutineScope,
         workspaceLister: (suspend () -> List<String>)? = null,
         onInputSent: ((workspaceId: String, data: String) -> Unit)? = null,
+        onCopyToClipboard: ((String) -> Unit)? = null,
+        clockMs: () -> Long = { 0L },
     ): OrbitTuiController {
         val repo =
             TuiSettingsRepository(
@@ -54,6 +57,8 @@ class OrbitTuiControllerTest {
             },
             workspaceLister = workspaceLister,
             onInputSent = onInputSent,
+            onCopyToClipboard = onCopyToClipboard,
+            clockMs = clockMs,
         )
     }
 
@@ -725,5 +730,386 @@ class OrbitTuiControllerTest {
             assertEquals(listOf("ws-a", "ws-b"), modal.availableWorkspaces)
             assertEquals("thinking", modal.sessionStatuses["ws-a"]?.agentState)
             assertEquals(true, modal.sessionStatuses["ws-a"]?.unreadAttention)
+        }
+
+    @Test
+    fun testMouseDragSelectionForwardAndReverseAutoCopiesAndSetsNotice() =
+        runTest {
+            val copied = mutableListOf<String>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onCopyToClipboard = { copied.add(it) },
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("Hello world\r\nSecond line")
+            runCurrent()
+
+            // Forward drag: "Hello" (row 1 = buffer row 0, cols 0..4)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            assertTrue(
+                controller.state.value.activeTab
+                    ?.isSelecting == true,
+            )
+            controller.handleEvent(
+                TuiEvent.Mouse(button = 32, col = 4, row = 1, released = false, isMotion = true),
+                parser,
+            )
+            assertEquals(
+                TerminalSelection(0, 0, 0, 4),
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 4, row = 1, released = true), parser)
+
+            assertFalse(
+                controller.state.value.activeTab
+                    ?.isSelecting == true,
+            )
+            assertEquals(
+                TerminalSelection(0, 0, 0, 4),
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertEquals(listOf("Hello"), copied)
+            assertEquals("Copied 5 chars", controller.state.value.statusNotice)
+
+            // Reverse drag: from (row 2, col 5) back to (row 1, col 6) -> "world\nSecond"
+            copied.clear()
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 5, row = 2, released = false), parser)
+            controller.handleEvent(
+                TuiEvent.Mouse(button = 32, col = 6, row = 1, released = false, isMotion = true),
+                parser,
+            )
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 6, row = 1, released = true), parser)
+
+            assertEquals(listOf("world\nSecond"), copied)
+            assertEquals("Copied 12 chars", controller.state.value.statusNotice)
+        }
+
+    @Test
+    fun testPureClickClearsSelectionAndForwardsSgrWhenMouseTrackingEnabled() =
+        runTest {
+            val sentInputs = mutableListOf<Pair<String, String>>()
+            val copied = mutableListOf<String>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onInputSent = { wsId, data -> sentInputs.add(wsId to data) },
+                    onCopyToClipboard = { copied.add(it) },
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("Hello\u001b[?1000h\u001b[?1006h")
+            runCurrent()
+
+            // Create a selection first via drag
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 4, row = 1, released = true), parser)
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            sentInputs.clear()
+
+            // Pure click without drag at surface row 5, col 10 -> viewport row 5 (1-indexed), col 11
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 10, row = 5, released = false), parser)
+            assertNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertTrue(sentInputs.isEmpty(), "Press should wait for release to distinguish click from drag")
+
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 10, row = 5, released = true), parser)
+            assertNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertFalse(
+                controller.state.value.activeTab
+                    ?.isSelecting == true,
+            )
+            assertTrue(sentInputs.contains("ws-1" to "\u001b[<0;11;5M\u001b[<0;11;5m"))
+
+            // Shift+click release must bypass remote mouse tracking
+            sentInputs.clear()
+            controller.handleEvent(TuiEvent.Mouse(button = 4, col = 10, row = 5, released = false, shift = true), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 4, col = 10, row = 5, released = true, shift = true), parser)
+            assertTrue(sentInputs.isEmpty())
+        }
+
+    @Test
+    fun testDoubleClickWordAndTripleClickLineSelection() =
+        runTest {
+            var fakeNowMs = 1000L
+            val copied = mutableListOf<String>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onCopyToClipboard = { copied.add(it) },
+                    clockMs = { fakeNowMs },
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("alpha beta_gamma delta")
+            runCurrent()
+
+            // Click 1 at col 8 (inside "beta_gamma")
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 8, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 8, row = 1, released = true), parser)
+            assertTrue(copied.isEmpty())
+
+            // Click 2 within 400ms -> double-click word selection
+            fakeNowMs = 1200L
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 8, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 8, row = 1, released = true), parser)
+            assertEquals(
+                TerminalSelection(0, 6, 0, 15),
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertEquals(listOf("beta_gamma"), copied)
+
+            // Click 3 within 400ms -> triple-click line selection
+            fakeNowMs = 1350L
+            copied.clear()
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 8, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 8, row = 1, released = true), parser)
+            assertEquals(
+                TerminalSelection(0, 0, 0, 79),
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertEquals(listOf("alpha beta_gamma delta"), copied)
+        }
+
+    @Test
+    fun testScrollbackSelectionExtractsScrollbackLine() =
+        runTest {
+            val copied = mutableListOf<String>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onCopyToClipboard = { copied.add(it) },
+                )
+            val parser = TuiInputParser()
+            controller.onTerminalResize(80, 7) // 5 viewport rows (minimum emuRows)
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("L1\r\nL2\r\nL3\r\nL4\r\nL5\r\nL6\r\nL7")
+            runCurrent()
+
+            // Scroll up into scrollback
+            controller.handleEvent(TuiEvent.Mouse(button = 64, col = 0, row = 1, released = false, wheelUp = true), parser)
+            assertEquals(
+                2,
+                controller.state.value.activeTab
+                    ?.scrollOffset,
+            )
+
+            // Drag across row 1 cols 0..1 -> absolute scrollback row 0 ("L1")
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 1, row = 1, released = true), parser)
+            assertEquals(listOf("L1"), copied)
+        }
+
+    @Test
+    fun testSelectionKeyboardShortcutsCopyClearAndForward() =
+        runTest {
+            val sentInputs = mutableListOf<Pair<String, String>>()
+            val copied = mutableListOf<String>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onInputSent = { wsId, data -> sentInputs.add(wsId to data) },
+                    onCopyToClipboard = { copied.add(it) },
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("Hello")
+            runCurrent()
+
+            // Create selection
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 4, row = 1, released = true), parser)
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            copied.clear()
+            sentInputs.clear()
+
+            // Ctrl+Shift+C copies without forwarding
+            controller.handleEvent(TuiEvent.Key(TuiKey.CHAR, char = 'C', ctrl = true, shift = true), parser)
+            runCurrent()
+            assertEquals(listOf("Hello"), copied)
+            assertTrue(sentInputs.isEmpty())
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+
+            // Leader Ctrl+O c copies without clearing selection before leader
+            copied.clear()
+            controller.handleEvent(TuiEvent.Key(TuiKey.CHAR, char = 'o', ctrl = true), parser)
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            controller.handleEvent(TuiEvent.Key(TuiKey.CHAR, char = 'c'), parser)
+            runCurrent()
+            assertEquals(listOf("Hello"), copied)
+            assertTrue(sentInputs.isEmpty())
+
+            // Escape clears selection without forwarding
+            controller.handleEvent(TuiEvent.Key(TuiKey.ESCAPE), parser)
+            runCurrent()
+            assertNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertTrue(sentInputs.isEmpty())
+
+            // Re-select and type 'a': clears selection and forwards 'a'
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 4, row = 1, released = true), parser)
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            controller.handleEvent(TuiEvent.Key(TuiKey.CHAR, char = 'a'), parser)
+            runCurrent()
+            assertNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            assertTrue(sentInputs.contains("ws-1" to "a"))
+
+            // Re-select and paste: clears selection
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 4, row = 1, released = true), parser)
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            controller.handleEvent(TuiEvent.Paste("xyz"), parser)
+            runCurrent()
+            assertNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+
+            // Drag then immediate single click at anchor cell clears selection instead of triggering double-click
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 4, row = 1, released = true), parser)
+            assertNotNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = false), parser)
+            controller.handleEvent(TuiEvent.Mouse(button = 0, col = 0, row = 1, released = true), parser)
+            assertNull(
+                controller.state.value.activeTab
+                    ?.selection,
+            )
+        }
+
+    @Test
+    fun testRemoteOsc52PassthroughTriggersClipboardCallback() =
+        runTest {
+            val copied = mutableListOf<String>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onCopyToClipboard = { copied.add(it) },
+                )
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("\u001b]52;c;SGVsbG8=\u0007")
+            runCurrent()
+
+            assertEquals(listOf("Hello"), copied)
+            assertEquals("Copied 5 chars", controller.state.value.statusNotice)
+        }
+
+    @Test
+    fun testShiftEnterEndToEndWithAndWithoutKittyFlags() =
+        runTest {
+            val sentInputs = mutableListOf<Pair<String, String>>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onInputSent = { wsId, data -> sentInputs.add(wsId to data) },
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+
+            // Without Kitty keyboard flags: both CSI u and modifyOtherKeys send "\n"
+            for (raw in listOf("\u001b[13;2u", "\u001b[27;2;13~")) {
+                sentInputs.clear()
+                val events = parser.parse(raw.encodeToByteArray())
+                events.forEach { controller.handleEvent(it, parser) }
+                runCurrent()
+                assertEquals(listOf("ws-1" to "\n"), sentInputs)
+            }
+
+            // With Kitty keyboard flags != 0: both send "\u001b[13;2u"
+            emu.processOutput("\u001b[>1u")
+            runCurrent()
+            for (raw in listOf("\u001b[13;2u", "\u001b[27;2;13~")) {
+                sentInputs.clear()
+                val events = parser.parse(raw.encodeToByteArray())
+                events.forEach { controller.handleEvent(it, parser) }
+                runCurrent()
+                assertEquals(listOf("ws-1" to "\u001b[13;2u"), sentInputs)
+            }
+        }
+
+    @Test
+    fun testSgrMouseWheelForwardsViewportRelativeRow() =
+        runTest {
+            val sentInputs = mutableListOf<Pair<String, String>>()
+            val controller =
+                createTestController(
+                    scope = backgroundScope,
+                    onInputSent = { wsId, data -> sentInputs.add(wsId to data) },
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            val emu = controller.getEmulator("ws-1")
+            assertNotNull(emu)
+            emu.processOutput("\u001b[?1000h\u001b[?1006h")
+            runCurrent()
+            sentInputs.clear()
+
+            controller.handleEvent(TuiEvent.Mouse(button = 64, col = 10, row = 5, released = false, wheelUp = true), parser)
+            runCurrent()
+            assertEquals(listOf("ws-1" to "\u001b[<64;11;5M"), sentInputs)
+
+            sentInputs.clear()
+            controller.handleEvent(TuiEvent.Mouse(button = 65, col = 10, row = 5, released = false, wheelDown = true), parser)
+            runCurrent()
+            assertEquals(listOf("ws-1" to "\u001b[<65;11;5M"), sentInputs)
         }
 }
