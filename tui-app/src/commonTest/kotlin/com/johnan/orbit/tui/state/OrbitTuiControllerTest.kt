@@ -29,6 +29,8 @@ class OrbitTuiControllerTest {
         onInputSent: ((workspaceId: String, data: String) -> Unit)? = null,
         onCopyToClipboard: ((String) -> Unit)? = null,
         clockMs: () -> Long = { 0L },
+        hasTransientPassword: Boolean = false,
+        persistedHttpBasicPass: String = if (hasTransientPassword) "" else initialSettings.httpBasicPass,
     ): OrbitTuiController {
         val repo =
             TuiSettingsRepository(
@@ -59,6 +61,8 @@ class OrbitTuiControllerTest {
             onInputSent = onInputSent,
             onCopyToClipboard = onCopyToClipboard,
             clockMs = clockMs,
+            hasTransientPassword = hasTransientPassword,
+            persistedHttpBasicPass = persistedHttpBasicPass,
         )
     }
 
@@ -1111,5 +1115,106 @@ class OrbitTuiControllerTest {
             controller.handleEvent(TuiEvent.Mouse(button = 65, col = 10, row = 5, released = false, wheelDown = true), parser)
             runCurrent()
             assertEquals(listOf("ws-1" to "\u001b[<65;11;5M"), sentInputs)
+        }
+
+    @Test
+    fun testTransientPasswordNotPersistedOnTabActions() =
+        runTest {
+            val persisted = StringBuilder()
+            val controller =
+                createTestController(
+                    initialSettings =
+                        TuiSettings(
+                            httpBasicUser = "alice",
+                            httpBasicPass = "cli-transient-secret",
+                            openWorkspaces = listOf("ws-1"),
+                            activeWorkspace = "ws-1",
+                        ),
+                    persistedHolder = persisted,
+                    scope = backgroundScope,
+                    hasTransientPassword = true,
+                )
+            runCurrent()
+
+            // Open a new workspace tab -> should save tab state without transient password
+            controller.openWorkspace("ws-2")
+            runCurrent()
+            assertEquals("cli-transient-secret", controller.state.value.settings.httpBasicPass)
+            assertFalse(persisted.toString().contains("cli-transient-secret"))
+            assertTrue(persisted.toString().contains("\"ws-2\""))
+
+            // Close active workspace (non-empty remaining tabs) -> still omits transient password
+            controller.closeActiveWorkspace()
+            runCurrent()
+            assertEquals("cli-transient-secret", controller.state.value.settings.httpBasicPass)
+            assertFalse(persisted.toString().contains("cli-transient-secret"))
+
+            // Close last remaining workspace (fallback to default) -> still omits transient password
+            controller.closeActiveWorkspace()
+            runCurrent()
+            assertEquals("default", controller.state.value.activeWorkspaceId)
+            assertEquals("cli-transient-secret", controller.state.value.settings.httpBasicPass)
+            assertFalse(persisted.toString().contains("cli-transient-secret"))
+        }
+
+    @Test
+    fun testTransientPasswordPreservesExistingPersistedPasswordOnTabActions() =
+        runTest {
+            val persisted = StringBuilder()
+            val controller =
+                createTestController(
+                    initialSettings =
+                        TuiSettings(
+                            httpBasicUser = "alice",
+                            httpBasicPass = "env-override-secret",
+                            openWorkspaces = listOf("ws-1"),
+                            activeWorkspace = "ws-1",
+                        ),
+                    persistedHolder = persisted,
+                    scope = backgroundScope,
+                    hasTransientPassword = true,
+                    persistedHttpBasicPass = "saved-config-pass",
+                )
+            runCurrent()
+
+            controller.openWorkspace("ws-2")
+            runCurrent()
+            assertEquals("env-override-secret", controller.state.value.settings.httpBasicPass)
+            assertFalse(persisted.toString().contains("env-override-secret"))
+            assertTrue(persisted.toString().contains("saved-config-pass"))
+        }
+
+    @Test
+    fun testExplicitSettingsModalSavePersistsPasswordEvenAfterTransientStartup() =
+        runTest {
+            val persisted = StringBuilder()
+            val controller =
+                createTestController(
+                    initialSettings =
+                        TuiSettings(
+                            httpBasicUser = "alice",
+                            httpBasicPass = "cli-transient-secret",
+                            openWorkspaces = listOf("ws-1"),
+                            activeWorkspace = "ws-1",
+                        ),
+                    persistedHolder = persisted,
+                    scope = backgroundScope,
+                    hasTransientPassword = true,
+                )
+            val parser = TuiInputParser()
+            runCurrent()
+
+            // Explicitly open Settings modal and save with ENTER
+            controller.openSettingsModal()
+            controller.handleEvent(TuiEvent.Key(TuiKey.ENTER), parser)
+            runCurrent()
+
+            assertTrue(persisted.toString().contains("cli-transient-secret"))
+
+            // Subsequent tab action preserves the explicitly saved password
+            persisted.clear()
+            controller.openWorkspace("ws-2")
+            runCurrent()
+            assertTrue(persisted.toString().contains("cli-transient-secret"))
         }
 }

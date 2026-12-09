@@ -178,4 +178,16 @@ class CliArgsParserTest {
         assertEquals("dev", updatedExisting.activeWorkspace)
         assertEquals(listOf("default", "dev"), updatedExisting.openWorkspaces)
     }
+
+    @Test
+    fun testCliPasswordPresenceForTransientTracking() {
+        val fromCli = CliArgsParser.parse(arrayOf("--password", "cli-secret")) { null }
+        assertEquals("cli-secret", fromCli.httpBasicPass)
+
+        val fromEnv = CliArgsParser.parse(emptyArray()) { if (it == "ORBIT_PASSWORD") "env-secret" else null }
+        assertEquals("env-secret", fromEnv.httpBasicPass)
+
+        val none = CliArgsParser.parse(arrayOf("--url", "ws://localhost:7681")) { null }
+        assertEquals(null, none.httpBasicPass)
+    }
 }

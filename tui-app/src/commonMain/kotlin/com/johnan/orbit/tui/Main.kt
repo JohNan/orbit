@@ -33,6 +33,7 @@ fun main(args: Array<String>) {
     val settingsRepo = TuiSettingsRepository()
     val baseSettings = settingsRepo.load()
     val settings = settingsRepo.applyCliOverrides(baseSettings, cli)
+    val hasTransientPassword = cli.httpBasicPass != null
 
     val terminalIo = createPlatformTerminalIo()
     val inputParser = TuiInputParser()
@@ -52,6 +53,8 @@ fun main(args: Array<String>) {
                         writeSystemClipboard(text)
                     }
                 },
+                hasTransientPassword = hasTransientPassword,
+                persistedHttpBasicPass = baseSettings.httpBasicPass,
             )
 
         terminalIo.enterRawTuiMode()

@@ -60,7 +60,12 @@ class OrbitTuiController(
     private val onCopyToClipboard: ((String) -> Unit)? = null,
     private val clockMs: () -> Long = defaultMonotonicClock(),
     private val statusNoticeDurationMs: Long = 2500L,
+    hasTransientPassword: Boolean = false,
+    persistedHttpBasicPass: String = if (hasTransientPassword) "" else initialSettings.httpBasicPass,
 ) {
+    private var isPasswordTransient: Boolean = hasTransientPassword
+    private var savedHttpBasicPass: String = persistedHttpBasicPass
+
     private class WorkspaceSession(
         val workspaceId: String,
         val emulator: TerminalEmulator,
@@ -343,6 +348,16 @@ class OrbitTuiController(
         selectTab(tabs[nextIndex].id)
     }
 
+    private fun saveWorkspaceState(settings: TuiSettings) {
+        val settingsToPersist =
+            if (isPasswordTransient) {
+                settings.copy(httpBasicPass = savedHttpBasicPass)
+            } else {
+                settings
+            }
+        settingsRepository.save(settingsToPersist)
+    }
+
     /**
      * Opens a workspace tab, adding it to the open list if not already open.
      */
@@ -366,7 +381,7 @@ class OrbitTuiController(
                     )
             val updatedOpen = current.settings.openWorkspaces + workspaceId
             val newSettings = current.settings.copy(openWorkspaces = updatedOpen, activeWorkspace = workspaceId)
-            settingsRepository.save(newSettings)
+            saveWorkspaceState(newSettings)
 
             current.copy(
                 tabs = updatedTabs,
@@ -407,7 +422,7 @@ class OrbitTuiController(
                     openWorkspaces = listOf(fallbackId),
                     activeWorkspace = fallbackId,
                 )
-            settingsRepository.save(newSettings)
+            saveWorkspaceState(newSettings)
             _state.update {
                 it.copy(
                     tabs = fallbackTabs,
@@ -422,7 +437,7 @@ class OrbitTuiController(
                     openWorkspaces = newTabs.map { it.id },
                     activeWorkspace = nextActiveId,
                 )
-            settingsRepository.save(newSettings)
+            saveWorkspaceState(newSettings)
             _state.update {
                 it.copy(
                     tabs = newTabs,
@@ -760,6 +775,8 @@ class OrbitTuiController(
                         theme = modal.theme.id,
                     )
                 settingsRepository.save(newSettings)
+                isPasswordTransient = false
+                savedHttpBasicPass = newSettings.httpBasicPass
                 val urlOrCredsChanged =
                     curSettings.serverUrl != newSettings.serverUrl ||
                         curSettings.httpBasicUser != newSettings.httpBasicUser ||
