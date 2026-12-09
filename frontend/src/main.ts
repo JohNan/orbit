@@ -17,6 +17,12 @@ import {
   resetSyncState,
   type SyncState
 } from './syncProtocol.ts';
+import {
+  createRafCoalescer,
+  createViewportResizeController,
+  createWindowResizeController,
+  fitVisibleTab
+} from './viewportResize.ts';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -236,6 +242,12 @@ function saveWorkspaces() {
 function getActiveTab(): WorkspaceTab | undefined {
   return tabs.find((t) => t.id === activeTabId);
 }
+
+function fitActiveTerminal() {
+  fitVisibleTab(getActiveTab());
+}
+
+const activeTerminalFitScheduler = createRafCoalescer(fitActiveTerminal);
 
 function logToServer(msg: string) {
   // Log to local console in development/production rather than generating a storm of network fetch requests on every keystroke
@@ -530,11 +542,10 @@ function createTab(workspaceId: string): WorkspaceTab {
 
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => {
+      if (!tabs.some((t) => t.terminal === term)) return;
       term.clearTextureAtlas();
-      try {
-        fitAddon.fit();
-      } catch {
-        // Ignore fit errors before container is visible
+      if (getActiveTab()?.terminal === term) {
+        activeTerminalFitScheduler.schedule();
       }
     });
   }
@@ -1357,34 +1368,22 @@ if (workspaceInput) {
 // 8. Mobile viewport alignment & resize handlers
 const appContainer = document.getElementById('app-container');
 if (appContainer && window.visualViewport) {
-  const handleViewportChange = () => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-
-    appContainer.style.height = `${vv.height}px`;
-    appContainer.style.width = `${vv.width}px`;
-    appContainer.style.position = 'absolute';
-    appContainer.style.top = `${vv.offsetTop}px`;
-    appContainer.style.left = `${vv.offsetLeft}px`;
-
-    tabs.forEach((t) => {
-      try {
-        t.fitAddon.fit();
-      } catch {}
-    });
-  };
-
-  window.visualViewport.addEventListener('resize', handleViewportChange);
-  window.visualViewport.addEventListener('scroll', handleViewportChange);
-  handleViewportChange();
-} else {
-  window.addEventListener('resize', () => {
-    tabs.forEach((t) => {
-      try {
-        t.fitAddon.fit();
-      } catch {}
-    });
+  const viewportResizeController = createViewportResizeController({
+    appContainer,
+    getViewport: () => window.visualViewport,
+    onDimensionsChange: fitActiveTerminal
   });
+
+  window.visualViewport.addEventListener('resize', viewportResizeController.schedule);
+  window.visualViewport.addEventListener('scroll', viewportResizeController.schedule);
+  viewportResizeController.syncNow();
+} else {
+  const windowResizeController = createWindowResizeController({
+    getDimensions: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    onDimensionsChange: fitActiveTerminal
+  });
+
+  window.addEventListener('resize', windowResizeController.schedule);
 }
 
 // 9. Terminal context menu (Copy / Paste)
@@ -1912,25 +1911,6 @@ if (fontSizeVal) {
   });
 }
 
-// Fit all terminals once fonts are loaded to ensure correct dimensions
-if ('fonts' in document) {
-  document.fonts.ready.then(() => {
-    tabs.forEach((tab) => {
-      try {
-        tab.fitAddon.fit();
-        if (tab.socket && tab.socket.readyState === WebSocket.OPEN) {
-          tab.socket.send(
-            textEncoder.encode(
-              ClientCommand.RESIZE_TERMINAL +
-                JSON.stringify({ columns: tab.terminal.cols, rows: tab.terminal.rows })
-            )
-          );
-        }
-      } catch {}
-    });
-  });
-}
-
 // Start initialization
 initWorkspaces();
 
@@ -2022,18 +2002,10 @@ const sidebarToggleBtn = document.getElementById('sidebar-toggle-btn');
 const sidebarCloseBtn = document.getElementById('sidebar-close-btn');
 const sidebar = document.getElementById('sidebar');
 
-function fitAllTerminals() {
-  tabs.forEach((tab) => {
-    try {
-      tab.fitAddon.fit();
-    } catch {}
-  });
-}
-
 function toggleSidebar() {
   if (sidebar) {
     sidebar.classList.toggle('closed');
-    setTimeout(fitAllTerminals, 250);
+    setTimeout(fitActiveTerminal, 250);
   }
 }
 
@@ -2043,7 +2015,7 @@ if (sidebarToggleBtn) {
 if (sidebarCloseBtn) {
   sidebarCloseBtn.addEventListener('click', () => {
     sidebar?.classList.add('closed');
-    setTimeout(fitAllTerminals, 250);
+    setTimeout(fitActiveTerminal, 250);
   });
 }
 
@@ -2054,7 +2026,7 @@ if (sidebar) {
   } else {
     sidebar.classList.add('closed');
   }
-  setTimeout(fitAllTerminals, 100);
+  setTimeout(fitActiveTerminal, 100);
 }
 
 // 14. Quick Actions: Model Consultation
