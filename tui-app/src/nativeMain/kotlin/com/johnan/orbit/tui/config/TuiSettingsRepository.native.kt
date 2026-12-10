@@ -114,7 +114,6 @@ actual fun writeTextFile(
         } finally {
             close(fd)
         }
-        chmod(path, 384u) // 0600 octal
     } catch (_: Throwable) {
     }
 }

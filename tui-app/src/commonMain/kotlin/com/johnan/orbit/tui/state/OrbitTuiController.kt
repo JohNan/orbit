@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
@@ -370,25 +371,26 @@ class OrbitTuiController(
 
         createAndStartSession(workspaceId, _state.value.settings)
 
-        _state.update { current ->
-            val updatedTabs =
-                current.tabs +
-                    WorkspaceTabState(
-                        id = workspaceId,
-                        name = workspaceId,
-                        status = ConnectionStatus.CONNECTING,
-                        terminalState = TerminalScreenState.from(ScreenBuffer(22, 80)),
-                    )
-            val updatedOpen = current.settings.openWorkspaces + workspaceId
-            val newSettings = current.settings.copy(openWorkspaces = updatedOpen, activeWorkspace = workspaceId)
-            saveWorkspaceState(newSettings)
+        val updatedState =
+            _state.updateAndGet { current ->
+                val updatedTabs =
+                    current.tabs +
+                        WorkspaceTabState(
+                            id = workspaceId,
+                            name = workspaceId,
+                            status = ConnectionStatus.CONNECTING,
+                            terminalState = TerminalScreenState.from(ScreenBuffer(22, 80)),
+                        )
+                val updatedOpen = current.settings.openWorkspaces + workspaceId
+                val newSettings = current.settings.copy(openWorkspaces = updatedOpen, activeWorkspace = workspaceId)
 
-            current.copy(
-                tabs = updatedTabs,
-                activeWorkspaceId = workspaceId,
-                settings = newSettings,
-            )
-        }
+                current.copy(
+                    tabs = updatedTabs,
+                    activeWorkspaceId = workspaceId,
+                    settings = newSettings,
+                )
+            }
+        saveWorkspaceState(updatedState.settings)
     }
 
     /**
