@@ -1,4 +1,4 @@
-headers = pty.h unistd.h fcntl.h poll.h signal.h sys/ioctl.h sys/wait.h sys/types.h errno.h stdlib.h string.h stdio.h time.h
+headers = pty.h unistd.h fcntl.h poll.h signal.h sys/ioctl.h sys/wait.h sys/types.h sys/epoll.h sys/eventfd.h stdint.h errno.h stdlib.h string.h stdio.h time.h
 compilerOpts = -D_GNU_SOURCE
 linkerOpts.linux = -lutil
 ---
@@ -339,6 +339,89 @@ int orbit_pty_close(int fd) {
         return 0;
     }
     return close(fd) == 0 ? 0 : -1;
+}
+
+int orbit_epoll_create(void) {
+    return epoll_create1(EPOLL_CLOEXEC);
+}
+
+int orbit_eventfd_create(void) {
+    return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+}
+
+void orbit_eventfd_wake(int efd) {
+    if (efd >= 0) {
+        uint64_t one = 1;
+        (void)write(efd, &one, sizeof(one));
+    }
+}
+
+void orbit_eventfd_drain(int efd) {
+    if (efd >= 0) {
+        uint64_t val = 0;
+        while (read(efd, &val, sizeof(val)) > 0) {
+        }
+    }
+}
+
+int orbit_epoll_register_eventfd(int epfd, int efd) {
+    if (epfd < 0 || efd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.fd = efd;
+    return epoll_ctl(epfd, EPOLL_CTL_ADD, efd, &ev) == 0 ? 0 : -1;
+}
+
+int orbit_epoll_arm_fd(int epfd, int fd) {
+    if (epfd < 0 || fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN | EPOLLHUP | EPOLLERR | EPOLLONESHOT;
+    ev.data.fd = fd;
+    if (epoll_ctl(epfd, EPOLL_CTL_MOD, fd, &ev) == 0) {
+        return 0;
+    }
+    if (errno == ENOENT) {
+        return epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev) == 0 ? 0 : -1;
+    }
+    return -1;
+}
+
+int orbit_epoll_remove_fd(int epfd, int fd) {
+    if (epfd < 0 || fd < 0) {
+        return 0;
+    }
+    if (epoll_ctl(epfd, EPOLL_CTL_DEL, fd, NULL) == 0) {
+        return 0;
+    }
+    if (errno == ENOENT || errno == EBADF) {
+        return 0;
+    }
+    return -1;
+}
+
+int orbit_epoll_wait_fds(int epfd, int *out_fds, int max_events, int timeout_ms) {
+    if (epfd < 0 || out_fds == NULL || max_events <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct epoll_event events[64];
+    int cap = max_events > 64 ? 64 : max_events;
+    int n = epoll_wait(epfd, events, cap, timeout_ms);
+    if (n < 0) {
+        return (errno == EINTR) ? 0 : -1;
+    }
+    for (int i = 0; i < n; i++) {
+        out_fds[i] = events[i].data.fd;
+    }
+    return n;
 }
 
 int orbit_pty_read_proc_cwd(int pid, char *buf, int buf_len) {
