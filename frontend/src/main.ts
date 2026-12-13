@@ -23,6 +23,7 @@ import {
   createWindowResizeController,
   fitVisibleTab
 } from './viewportResize.ts';
+import { getTerminalExitTarget, isTerminalEscapeKey } from './terminalFocus.ts';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -241,6 +242,53 @@ function saveWorkspaces() {
 
 function getActiveTab(): WorkspaceTab | undefined {
   return tabs.find((t) => t.id === activeTabId);
+}
+
+const terminalFocusHint = document.getElementById('terminal-focus-hint');
+const terminalExitBtn = document.getElementById('terminal-exit-btn');
+const focusStatusLive = document.getElementById('focus-status-live');
+
+function syncTerminalFocusHintState(isFocused: boolean) {
+  if (terminalFocusHint) {
+    terminalFocusHint.classList.toggle('terminal-focused', isFocused);
+  }
+}
+
+function announceFocusExit() {
+  if (!focusStatusLive) return;
+  focusStatusLive.textContent = '';
+  requestAnimationFrame(() => {
+    focusStatusLive.textContent = 'Exited terminal focus';
+  });
+}
+
+function exitTerminalFocus(term?: Terminal) {
+  term?.blur();
+  if (document.activeElement instanceof HTMLElement && container.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+  syncTerminalFocusHintState(false);
+
+  const exitTarget = getTerminalExitTarget(document);
+  exitTarget?.focus();
+  announceFocusExit();
+}
+
+container.addEventListener('focusin', () => {
+  syncTerminalFocusHintState(true);
+});
+
+container.addEventListener('focusout', (e) => {
+  const nextTarget = e.relatedTarget as Node | null;
+  if (!nextTarget || !container.contains(nextTarget)) {
+    syncTerminalFocusHintState(false);
+  }
+});
+
+if (terminalExitBtn) {
+  terminalExitBtn.addEventListener('click', () => {
+    exitTerminalFocus(getActiveTab()?.terminal);
+  });
 }
 
 function fitActiveTerminal() {
@@ -574,6 +622,13 @@ function createTab(workspaceId: string): WorkspaceTab {
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
 
+    if (isTerminalEscapeKey(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      exitTerminalFocus(term);
+      return false;
+    }
+
     const key = e.key.toLowerCase();
 
     // Prevent browser default on Ctrl+D and Ctrl+U to allow xterm passthrough
@@ -618,6 +673,7 @@ function createTab(workspaceId: string): WorkspaceTab {
     term.textarea || (instanceDiv.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement);
   if (txt) {
     applyImeAttributes(txt);
+    txt.setAttribute('aria-describedby', 'terminal-escape-instructions');
 
     // Fix for mobile virtual keyboards (iOS / Android):
     // When Shift key or auto-capitalization is used on mobile keyboards, the browser dispatches
@@ -1004,7 +1060,8 @@ function createTab(workspaceId: string): WorkspaceTab {
 }
 
 // 4. Switch workspace tab
-function switchTab(workspaceId: string) {
+function switchTab(workspaceId: string, options: { focusTerminal?: boolean } = {}) {
+  const { focusTerminal = true } = options;
   const cleanId = workspaceId.trim();
   const targetTab = tabs.find((t) => t.id === cleanId);
   if (!targetTab) return;
@@ -1032,11 +1089,13 @@ function switchTab(workspaceId: string) {
     sendResume(targetTab);
   } catch {}
 
-  // Resize and focus terminal after rendering
+  // Resize and optionally focus terminal after rendering
   setTimeout(() => {
     try {
       targetTab.fitAddon.fit();
-      targetTab.terminal.focus();
+      if (focusTerminal) {
+        targetTab.terminal.focus();
+      }
     } catch (err) {
       console.error(`Error fitting workspace terminal ${cleanId}:`, err);
     }
@@ -1860,7 +1919,7 @@ async function initWorkspaces() {
   const activeIdToSwitch =
     savedActiveId && workspaceIds.includes(savedActiveId) ? savedActiveId : workspaceIds[0];
 
-  switchTab(activeIdToSwitch);
+  switchTab(activeIdToSwitch, { focusTerminal: false });
 
   // Periodically refresh agent auth status and re-render tab bar
   setInterval(async () => {
