@@ -24,15 +24,19 @@ dependencyResolutionManagement {
         }
         mavenCentral()
         val gprUser =
-            System.getenv("GITHUB_ACTOR")
-                ?: providers.gradleProperty("gpr.user").orNull
-                ?: System.getenv("USER")
+            listOf(
+                System.getenv("GITHUB_ACTOR"),
+                providers.gradleProperty("gpr.user").orNull,
+                System.getenv("USER"),
+            ).firstOrNull { !it.isNullOrBlank() }
         val gprKey =
-            System.getenv("GH_PACKAGES_TOKEN")
-                ?: System.getenv("GITHUB_TOKEN")
-                ?: System.getenv("GH_TOKEN")
-                ?: System.getenv("GH_PAT")
-                ?: providers.gradleProperty("gpr.key").orNull
+            listOf(
+                System.getenv("GH_PACKAGES_TOKEN"),
+                System.getenv("GITHUB_TOKEN"),
+                System.getenv("GH_TOKEN"),
+                System.getenv("GH_PAT"),
+                providers.gradleProperty("gpr.key").orNull,
+            ).firstOrNull { !it.isNullOrBlank() }
         if (!gprKey.isNullOrBlank()) {
             maven {
                 name = "GitHubPackages"

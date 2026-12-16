@@ -1,7 +1,7 @@
 [versions]
 kotlin = "2.4.21"
 ktlint = "14.2.0"
-terminal-emulator = "1.2.1"
+terminal-emulator = "1.2.2"
 coroutines = "1.11.0"
 serialization-json = "1.13.0"
 ktor = "3.6.1"
