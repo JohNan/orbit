@@ -53,7 +53,7 @@ docker run --rm -v "$(pwd):/workspace:z" -w /workspace <image> <command>
 *Tip: When SELinux is active or volume permissions require relabeling, append `:z` to the bind mount.*
 
 ### 2.5 Orchestrator Execution & Concurrency
-- **Plan Mode vs. Executor Turn:** Read-only diagnostics (`docker info`, `docker ps`, `docker system df`) are safe during `Orchestrator (Neon)` read-only Plan Mode; mutating builds and containers (`docker build`, `docker run`, `docker compose up`) execute on the Hydrogen Executor turn after `exit_plan_mode`.
+- **Plan Mode vs. Executor Turn:** Read-only diagnostics (`docker info`, `docker ps`, `docker system df`) are safe during `Orchestrator (Neon)` read-only Plan Mode; mutating builds and containers (`docker build`, `docker run`, `docker compose up`) execute on the Orchestrator Executor turn after `exit_plan_mode`.
 - **Centralized Builds:** Run container builds centrally on the Executor (or in isolated worktrees) rather than concurrently from overlapping edit-only leaf subagents.
 
 ---
