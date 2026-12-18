@@ -1,6 +1,6 @@
 ---
 name: review
-description: Comprehensive dual-mode code review workflow aligned with Orchestrator (Neon). Executes the 5-pillar static audit on the Frontier Planner (Neon / pro) across local diffs or remote PRs (using PAT-safe gh run list CI checks) with hybrid local (mise) verification, presents findings in chat, and hands artifact generation, gh pr review submission, and approved remediations to the Hydrogen Executor. Triggers on /review or when the user asks to review changes, diffs, or PRs.
+description: Comprehensive dual-mode code review workflow aligned with Orchestrator (Neon). Executes the 5-pillar static audit on the Frontier Planner (Neon / pro) across local diffs or remote PRs (using PAT-safe gh run list CI checks) with hybrid local (mise) verification, presents findings in chat, and hands artifact generation, gh pr review submission, and approved remediations to the Orchestrator Executor (Helium/Hydrogen). Triggers on /review or when the user asks to review changes, diffs, or PRs.
 ---
 
 # Code Review Skill (`/review`)
@@ -14,9 +14,9 @@ An autonomous, dual-mode code review workflow engineered for deep static and dyn
 This skill triggers when invoked with `/review` or phrases such as "review changes", "review my diff", "review PR #<id>", or "code review".
 
 ### 1.1 `Orchestrator (Neon)` Plan/Execute Execution Model
-- **Frontier Planner Turn (`Neon` Default — Strictly Read-Only):** Runs Phase 1 target resolution and parallel batched diff/context reads (delegating broad cross-repo caller scans to `invoke_subagent(TypeName: "research", Model: "flash_lite")`; for very large diffs spanning $\ge 6$ independent files/modules, optionally fanning out read-only per-file audits via `run_workflow` with `model="pro"` or `"inherit"`), executes **read-only** Phase 2 dynamic verification commands (lint/test/check only—no mutating formatters), performs the **5-pillar static audit directly on the Frontier Planner (`Neon` / `pro`)** (never delegated to Hydrogen or `flash`), renders the complete findings directly in chat, and invokes `ask_question` when findings exist. Do **not** call `write_file` (`review-<target>.md`) or `gh pr review` while read-only Plan Mode is active.
-- **Executor Turn (`Hydrogen (High)` — After `exit_plan_mode`):** Applies Neon-specified surgical remediations (when approved), re-runs centralized `mise` verification, persists `<appDataDir>/brain/<conversation-id>/review-<target>.md` (with `ArtifactMetadata`), and submits `gh pr review` (in PR mode). Call `enter_plan_mode` if remediation triggers unexpected build/test failures.
-- **Standalone Session Fallback:** On standalone `Hydrogen` or `Flash`, escalate the 5-pillar static audit to `invoke_subagent(TypeName: "research", Model: "pro")` so frontier review depth is preserved.
+- **Frontier Planner Turn (`Neon` Default — Strictly Read-Only):** Runs Phase 1 target resolution and parallel batched diff/context reads (delegating broad cross-repo caller scans to `invoke_subagent(TypeName: "research", Model: "flash_lite")`; for very large diffs spanning $\ge 6$ independent files/modules, optionally fanning out read-only per-file audits via `run_workflow` with `model="pro"` or `"inherit"`), executes **read-only** Phase 2 dynamic verification commands (lint/test/check only—no mutating formatters), performs the **5-pillar static audit directly on the Frontier Planner (`Neon` / `pro`)** (never delegated to `Helium`, `Hydrogen`, or `flash`), renders the complete findings directly in chat, and invokes `ask_question` when findings exist. Do **not** call `write_file` (`review-<target>.md`) or `gh pr review` while read-only Plan Mode is active.
+- **Executor Turn (`Helium (High)` recommended / `Hydrogen (High)` default — After `exit_plan_mode`):** Applies Neon-specified surgical remediations (when approved), re-runs centralized `mise` verification, persists `<appDataDir>/brain/<conversation-id>/review-<target>.md` (with `ArtifactMetadata`), and submits `gh pr review` (in PR mode). Call `enter_plan_mode` if remediation triggers unexpected build/test failures.
+- **Standalone Session Fallback:** On standalone `Helium`, `Hydrogen`, or `Flash`, escalate the 5-pillar static audit to `invoke_subagent(TypeName: "research", Model: "pro")` so frontier review depth is preserved.
 
 ### Target Resolution Priority Matrix
 
@@ -128,7 +128,7 @@ Every identified issue MUST be categorized into one of four severity levels:
 
 ### 4.2 Report Artifact Generation
 
-Generate a structured review report in the artifact directory (`<appDataDir>/brain/<conversation-id>/review-<target>.md`). Under `Orchestrator` read-only Plan Mode, defer `write_file` to the Hydrogen Executor turn after `exit_plan_mode` so in-chat presentation and `ask_question` never fail on Plan Mode's write block.
+Generate a structured review report in the artifact directory (`<appDataDir>/brain/<conversation-id>/review-<target>.md`). Under `Orchestrator` read-only Plan Mode, defer `write_file` to the Orchestrator Executor turn after `exit_plan_mode` so in-chat presentation and `ask_question` never fail on Plan Mode's write block.
 
 #### Artifact Report Structure:
 
@@ -197,7 +197,7 @@ The agent's chat response body MUST explicitly render the complete review breakd
    - Clickable link to the generated report (if already written): `[Review Report](file:///absolute/path/to/review-<target>.md)`
 
 ### 4.2 GitHub PR Review Submission (PR Mode Only)
-If reviewing a remote GitHub PR, submit the review via `gh` (on the Hydrogen Executor turn after `exit_plan_mode` when running under `Orchestrator`):
+If reviewing a remote GitHub PR, submit the review via `gh` (on the Orchestrator Executor turn after `exit_plan_mode` when running under `Orchestrator`):
 ```bash
 # To submit review comments or status:
 gh pr review <pr-id> --comment --body "<summary-from-report>"

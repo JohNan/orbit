@@ -23,6 +23,7 @@ object QuotaResolver {
     private val FAM_ARGON = Regex("argon", RegexOption.IGNORE_CASE)
     private val FAM_NEON = Regex("neon", RegexOption.IGNORE_CASE)
     private val FAM_CARBON = Regex("carbon", RegexOption.IGNORE_CASE)
+    private val FAM_HELIUM = Regex("helium", RegexOption.IGNORE_CASE)
     private val FAM_HYDROGEN = Regex("hydrogen", RegexOption.IGNORE_CASE)
     private val FAM_GEMINI = Regex("^gemini", RegexOption.IGNORE_CASE)
     private val FAM_3P = Regex("^3p", RegexOption.IGNORE_CASE)
@@ -30,10 +31,11 @@ object QuotaResolver {
     private val EXC_ARGON = Regex("argon", RegexOption.IGNORE_CASE)
     private val EXC_ARGON_GEMINI = Regex("argon|gemini", RegexOption.IGNORE_CASE)
     private val EXC_ARGON_WTU = Regex("argon|wtu", RegexOption.IGNORE_CASE)
-    private val EXC_ALL_SUBFAM = Regex("argon|neon|carbon|hydrogen|wtu", RegexOption.IGNORE_CASE)
-    private val EXC_NEON_OTHER = Regex("argon|carbon|hydrogen|wtu", RegexOption.IGNORE_CASE)
-    private val EXC_CARBON_OTHER = Regex("argon|neon|hydrogen|wtu", RegexOption.IGNORE_CASE)
-    private val EXC_HYDROGEN_OTHER = Regex("argon|neon|carbon|wtu", RegexOption.IGNORE_CASE)
+    private val EXC_ALL_SUBFAM = Regex("argon|neon|carbon|helium|hydrogen|wtu", RegexOption.IGNORE_CASE)
+    private val EXC_NEON_OTHER = Regex("argon|carbon|helium|hydrogen|wtu", RegexOption.IGNORE_CASE)
+    private val EXC_CARBON_OTHER = Regex("argon|neon|helium|hydrogen|wtu", RegexOption.IGNORE_CASE)
+    private val EXC_HELIUM_OTHER = Regex("argon|neon|carbon|hydrogen|wtu", RegexOption.IGNORE_CASE)
+    private val EXC_HYDROGEN_OTHER = Regex("argon|neon|carbon|helium|wtu", RegexOption.IGNORE_CASE)
 
     fun resolve(
         payload: CliStatusPayload,
@@ -68,6 +70,10 @@ object QuotaResolver {
 
                 "carbon" in mkey -> {
                     resolveSubfamily(buckets, FAM_CARBON, EXC_CARBON_OTHER, EXC_ARGON)
+                }
+
+                "helium" in mkey -> {
+                    resolveSubfamily(buckets, FAM_HELIUM, EXC_HELIUM_OTHER, EXC_ARGON)
                 }
 
                 "hydrogen" in mkey -> {
@@ -148,7 +154,7 @@ object QuotaResolver {
             val wk = pick(buckets, WW, FAM_GEMINI, excOtherRegex) ?: pick(buckets, WW, FAM_GEMINI, fbExcRegex)
             five to wk
         } else if (f5 != null && fw == null) {
-            f5 to pick(buckets, WW, FAM_GEMINI, EXC_ARGON)
+            f5 to (pick(buckets, WW, FAM_GEMINI, excOtherRegex) ?: pick(buckets, WW, FAM_GEMINI, EXC_ARGON))
         } else {
             f5 to fw
         }

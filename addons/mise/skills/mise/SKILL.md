@@ -112,5 +112,5 @@ description = "Format source code"
    mise trust
    ```
 3. **Reproducibility:** Prefer `mise run <task>` or `mise exec -- <command>` over invoking global binaries directly to guarantee reproducible runtime execution.
-4. **`Orchestrator (Neon)` Plan vs. Execute Separation:** Read-only inspection and verification (`mise tasks`, `mise current`, `mise exec -- npm run lint`, `mise exec -- ./gradlew testDebugUnitTest`) are safe to observe in Plan Mode; mutating tasks (`mise install`, `mise use`, `ktlintFormat`, `npm run format`) run on the Hydrogen Executor turn after `exit_plan_mode`.
+4. **`Orchestrator (Neon)` Plan vs. Execute Separation:** Read-only inspection and verification (`mise tasks`, `mise current`, `mise exec -- npm run lint`, `mise exec -- ./gradlew testDebugUnitTest`) are safe to observe in Plan Mode; mutating tasks (`mise install`, `mise use`, `ktlintFormat`, `npm run format`) run on the Orchestrator Executor turn after `exit_plan_mode`.
 5. **Centralized Chained Verification:** Chain related checks in a single shell invocation (e.g., `mise exec -- ./gradlew ktlintFormat testDebugUnitTest`) and run builds/formatters centrally on the Executor rather than concurrently across parallel edit-only leaf subagents.

@@ -1,6 +1,6 @@
 ---
 name: dependabot
-description: Autonomous Dependabot PR verification, conflict resolution, and merge workflow. Supports targeted single-PR processing (/dependabot #123) and unattended batch sweeping across one or multiple repositories (/dependabot, /dependabot --all). Uses an Orchestrator (Neon) Plan/Execute workflow with ephemeral git worktrees, adaptive Hydrogen-inherited subagent or run_workflow delegation, hybrid remote CI (gh run list) with zero-token scheduled CI wakeups, dynamic ecosystem verification (mise / docker), squash merging, automatic @dependabot rebase recovery, and a mandatory user confirmation gate for updates requiring large fixes or refactors. Triggers on /dependabot or when the user asks to handle, review, test, or merge Dependabot PRs.
+description: Autonomous Dependabot PR verification, conflict resolution, and merge workflow. Supports targeted single-PR processing (/dependabot #123) and unattended batch sweeping across one or multiple repositories (/dependabot, /dependabot --all). Uses an Orchestrator (Neon) Plan/Execute workflow with ephemeral git worktrees, adaptive Executor-inherited (Helium/Hydrogen) subagent or run_workflow delegation, hybrid remote CI (gh run list) with zero-token scheduled CI wakeups, dynamic ecosystem verification (mise / docker), squash merging, automatic @dependabot rebase recovery, and a mandatory user confirmation gate for updates requiring large fixes or refactors. Triggers on /dependabot or when the user asks to handle, review, test, or merge Dependabot PRs.
 ---
 
 # Dependabot PR Skill (`/dependabot`)
@@ -24,7 +24,7 @@ The workflow operates **autonomously and non-interactively** across three target
 
 ### 1.1 `Orchestrator (Neon)` Execution Protocol
 - **Planner Turn (`Neon`, Read-Only):** Execute Phase 1 discovery (`gh pr list`), deterministic triage, and multi-repo topological ordering strictly read-only—never run `git worktree add`, `gh pr comment`, `gh pr merge`, or `write_file` in Plan Mode—then call `exit_plan_mode` with exact candidate PR lists and delegation strategy.
-- **Executor Turn (`Hydrogen (High)`):** Post `@dependabot rebase` comments for conflicted PRs, execute Phase 2 isolated worktree verification (inline / parallel `Model: "inherit"` / `run_workflow`), Phase 3 sequential squash-merges, and Phase 4 base branch sync + `dependabot-report.md` artifact + OSC 777 notification, calling `enter_plan_mode` on unexpected merge or verification anomalies.
+- **Executor Turn (`Helium (High)` recommended / `Hydrogen (High)` default):** Post `@dependabot rebase` comments for conflicted PRs, execute Phase 2 isolated worktree verification (inline / parallel `Model: "inherit"` / `run_workflow`), Phase 3 sequential squash-merges, and Phase 4 base branch sync + `dependabot-report.md` artifact + OSC 777 notification, calling `enter_plan_mode` on unexpected merge or verification anomalies.
 
 ---
 
@@ -68,16 +68,16 @@ Partition discovered Dependabot PRs into two buckets:
 
 ---
 
-## 3. Phase 2: Hybrid Verification via Ephemeral Worktrees & Adaptive Hydrogen Delegation
+## 3. Phase 2: Hybrid Verification via Ephemeral Worktrees & Adaptive Executor Delegation
 
 For each candidate PR, execute **Hybrid Verification** combining remote GitHub Actions status with local toolchain validation inside an isolated, detached Git worktree.
 
-### 3.1 Adaptive Hydrogen Delegation (Executor Turn)
-Choose the execution path based on candidate PR count—**never pass `"hydrogen"` to `invoke_subagent` and do not downgrade verification/triage workers to `Model: "flash"` (`Gemini 3.8 Flash`)**:
-- **Single PR (1 candidate / `/dependabot #<id>`):** Execute Steps 3.2–3.6 inline on the `Orchestrator` Hydrogen Executor (warm KV cache, zero subagent bootstrap overhead).
-- **Small Batch (2–3 candidate PRs):** Fan out in parallel via `invoke_subagent(TypeName: "self", Model: "inherit", Workspace: "inherit")` (inheriting `Gemini 4 Hydrogen (High)`). Each worker isolates its build inside its own `/tmp/dependabot-<repo>-<pr>` detached worktree.
-- **Large Sweep ($\ge 4$ candidate PRs or `--all`):** Prefer `run_workflow` (`model="inherit"`, inheriting Hydrogen) returning a structured JSON verdict per PR (`pr_number`, `remote_ci`, `local_verification`, `outcome`, `root_cause`, `affected_files`, `refactor_scope`) so raw build/test logs stay out of the main conversation KV cache.
-- **Standalone Session Fallback:** On standalone `Neon` or `Hydrogen`, use inline / `Model: "inherit"`; on standalone `Carbon`/`Argon`, offload $\ge 4$-PR sweeps via `swarm(action: "add", model: "gemini-4-hydrogen-high")`.
+### 3.1 Adaptive Executor Delegation (Executor Turn)
+Choose the execution path based on candidate PR count—**never pass `"helium"` or `"hydrogen"` to `invoke_subagent` and do not downgrade verification/triage workers to `Model: "flash"` (`Gemini 3.8 Flash`)**:
+- **Single PR (1 candidate / `/dependabot #<id>`):** Execute Steps 3.2–3.6 inline on the `Orchestrator` Executor (warm KV cache, zero subagent bootstrap overhead).
+- **Small Batch (2–3 candidate PRs):** Fan out in parallel via `invoke_subagent(TypeName: "self", Model: "inherit", Workspace: "inherit")` (inheriting the active Executor—`Gemini Helium (High)` when configured, else `Gemini 4 Hydrogen (High)`). Each worker isolates its build inside its own `/tmp/dependabot-<repo>-<pr>` detached worktree.
+- **Large Sweep ($\ge 4$ candidate PRs or `--all`):** Prefer `run_workflow` (`model="inherit"`, inheriting the active Executor) returning a structured JSON verdict per PR (`pr_number`, `remote_ci`, `local_verification`, `outcome`, `root_cause`, `affected_files`, `refactor_scope`) so raw build/test logs stay out of the main conversation KV cache.
+- **Standalone Session Fallback:** On standalone `Neon`, `Helium`, or `Hydrogen`, use inline / `Model: "inherit"`; on standalone `Carbon`/`Argon`, offload $\ge 4$-PR sweeps via `swarm(action: "add", model: "gemini-helium-high")`.
 
 Provide each delegated worker with:
 - `REPO_ROOT`: Absolute path to the repository
@@ -263,7 +263,7 @@ command -v notify-send >/dev/null 2>&1 && notify-send "Dependabot Skill" "Sweep 
 > [!IMPORTANT]
 > **Strict Gate: Never Call `ask_question` Mid-Sweep — Batch All Flagged PRs into a Single Final Call**
 > 1. **Zero-Flagged Bypass:** If `0` PRs are marked `FLAGGED_REQUIRES_REFACTOR`, do **NOT** call `ask_question`; finish the turn immediately after presenting the summary and emitting the OSC 777 notification.
-> 2. **Post-Sweep Batched Prompt:** If $\ge 1$ PRs are marked `FLAGGED_REQUIRES_REFACTOR`, wait until **all** mergeable PRs across all target repositories have been merged, local branches synced, the report artifact written, the full blast-radius breakdown rendered in the chat response body, and the OSC 777 completion notification emitted. Then invoke a **single `ask_question` call** containing one question object per flagged PR in the `questions` array (under `Orchestrator (Neon)`, choosing a refactor or `/plan` option automatically wakes a Neon Planner turn to architect the migration before handing execution to Hydrogen):
+> 2. **Post-Sweep Batched Prompt:** If $\ge 1$ PRs are marked `FLAGGED_REQUIRES_REFACTOR`, wait until **all** mergeable PRs across all target repositories have been merged, local branches synced, the report artifact written, the full blast-radius breakdown rendered in the chat response body, and the OSC 777 completion notification emitted. Then invoke a **single `ask_question` call** containing one question object per flagged PR in the `questions` array (under `Orchestrator (Neon)`, choosing a refactor or `/plan` option automatically wakes a Neon Planner turn to architect the migration before handing execution to the Executor):
 
 ```json
 {

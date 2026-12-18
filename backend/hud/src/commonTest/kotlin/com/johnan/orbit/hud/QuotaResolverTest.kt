@@ -67,6 +67,96 @@ class QuotaResolverTest {
     }
 
     @Test
+    fun geminiHeliumSelectsGenericGeminiWhenNoDedicatedBucket() {
+        val payload =
+            CliStatusPayload(
+                model = ModelInfo(id = "gemini-helium-high", displayName = "Gemini Helium (High)"),
+                quota =
+                    baseBuckets +
+                        mapOf(
+                            "gemini-hydrogen-wtu-weekly" to QuotaBucket(remainingFraction = 0.30, resetInSeconds = 9000.0),
+                        ),
+            )
+        val resolved = QuotaResolver.resolve(payload, nowEpochSeconds = 1795212000L)
+        assertEquals("gemini-5h", resolved.fiveHour?.key)
+        assertEquals("gemini-weekly", resolved.weekly?.key)
+    }
+
+    @Test
+    fun geminiHeliumUsesDedicatedHeliumBucketAndDoesNotLeakToOtherSubfamilies() {
+        val quotaWithHeliumWeekly =
+            baseBuckets +
+                mapOf(
+                    "gemini-helium-wtu-weekly" to QuotaBucket(remainingFraction = 0.65, resetInSeconds = 4200.0),
+                )
+        val heliumPayload =
+            CliStatusPayload(
+                model = ModelInfo(id = "gemini-helium-high", displayName = "Gemini Helium (High)"),
+                quota = quotaWithHeliumWeekly,
+            )
+        val helium = QuotaResolver.resolve(heliumPayload, nowEpochSeconds = 1795212000L)
+        assertNull(helium.fiveHour)
+        assertEquals("gemini-helium-wtu-weekly", helium.weekly?.key)
+        assertEquals(65, helium.weekly?.remainingPercent)
+
+        val neonPayload =
+            CliStatusPayload(
+                model = ModelInfo(id = "orchestrator-neon", displayName = "Orchestrator (Neon)"),
+                quota = quotaWithHeliumWeekly,
+            )
+        val neon = QuotaResolver.resolve(neonPayload, nowEpochSeconds = 1795212000L)
+        assertEquals("gemini-5h", neon.fiveHour?.key)
+        assertEquals("gemini-weekly", neon.weekly?.key)
+
+        val hydrogenPayload =
+            CliStatusPayload(
+                model = ModelInfo(id = "gemini-4-hydrogen-high", displayName = "Gemini 4 Hydrogen (High)"),
+                quota = quotaWithHeliumWeekly,
+            )
+        val hydrogen = QuotaResolver.resolve(hydrogenPayload, nowEpochSeconds = 1795212000L)
+        assertEquals("gemini-5h", hydrogen.fiveHour?.key)
+        assertEquals("gemini-weekly", hydrogen.weekly?.key)
+
+        val carbonPayload =
+            CliStatusPayload(
+                model = ModelInfo(id = "orchestrator-carbon", displayName = "Orchestrator (Carbon)"),
+                quota = quotaWithHeliumWeekly,
+            )
+        val carbon = QuotaResolver.resolve(carbonPayload, nowEpochSeconds = 1795212000L)
+        assertEquals("gemini-5h", carbon.fiveHour?.key)
+        assertEquals("gemini-weekly", carbon.weekly?.key)
+
+        val bothPayload =
+            CliStatusPayload(
+                model = ModelInfo(id = "gemini-helium-high", displayName = "Gemini Helium (High)"),
+                quota =
+                    quotaWithHeliumWeekly +
+                        mapOf(
+                            "gemini-helium-wtu-5h" to QuotaBucket(remainingFraction = 0.75, resetInSeconds = 3600.0),
+                        ),
+            )
+        val both = QuotaResolver.resolve(bothPayload, nowEpochSeconds = 1795212000L)
+        assertEquals("gemini-helium-wtu-5h", both.fiveHour?.key)
+        assertEquals(75, both.fiveHour?.remainingPercent)
+        assertEquals("gemini-helium-wtu-weekly", both.weekly?.key)
+        assertEquals(65, both.weekly?.remainingPercent)
+
+        val mixedFiveOnlyPayload =
+            CliStatusPayload(
+                model = ModelInfo(id = "gemini-helium-high", displayName = "Gemini Helium (High)"),
+                quota =
+                    linkedMapOf(
+                        "gemini-helium-wtu-5h" to QuotaBucket(remainingFraction = 0.75, resetInSeconds = 3600.0),
+                        "gemini-hydrogen-wtu-weekly" to QuotaBucket(remainingFraction = 0.30, resetInSeconds = 9000.0),
+                        "gemini-weekly" to QuotaBucket(remainingFraction = 0.90, resetInSeconds = 565200.0),
+                    ),
+            )
+        val mixedFiveOnly = QuotaResolver.resolve(mixedFiveOnlyPayload, nowEpochSeconds = 1795212000L)
+        assertEquals("gemini-helium-wtu-5h", mixedFiveOnly.fiveHour?.key)
+        assertEquals("gemini-weekly", mixedFiveOnly.weekly?.key)
+    }
+
+    @Test
     fun geminiArgonSelectsDedicatedArgonBuckets() {
         val weeklyOnlyPayload =
             CliStatusPayload(
