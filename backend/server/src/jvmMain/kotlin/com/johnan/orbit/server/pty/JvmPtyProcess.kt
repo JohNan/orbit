@@ -1,10 +1,12 @@
 package com.johnan.orbit.server.pty
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.Volatile
 
@@ -29,31 +31,54 @@ class JvmPtyProcess private constructor(
         timeoutMs: Int,
     ): Int {
         if (closed || buffer.isEmpty()) return -1
-        return withContext(Dispatchers.IO) {
+        val stream = process.inputStream
+        val initialAvail = availableOrNegative(stream)
+        if (initialAvail < 0) return -1
+        if (initialAvail > 0) {
+            return readFromStream(stream, buffer, minOf(initialAvail, buffer.size))
+        }
+        if (!process.isAlive) {
+            return readFromStream(stream, buffer, buffer.size).let { if (it > 0) it else -1 }
+        }
+        if (timeoutMs <= 0) return 0
+
+        val deadlineNs = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
+        while (!closed) {
+            val remainingMs = (deadlineNs - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0L) return 0
+            delay(minOf(remainingMs, POLL_INTERVAL_MS))
+            if (closed) return -1
+            val postAvail = availableOrNegative(stream)
+            if (postAvail < 0) return -1
+            if (postAvail > 0) {
+                return readFromStream(stream, buffer, minOf(postAvail, buffer.size))
+            }
+            if (!process.isAlive) {
+                return readFromStream(stream, buffer, buffer.size).let { if (it > 0) it else -1 }
+            }
+        }
+        return -1
+    }
+
+    private fun availableOrNegative(stream: InputStream): Int =
+        try {
+            stream.available()
+        } catch (_: Throwable) {
+            -1
+        }
+
+    private suspend fun readFromStream(
+        stream: InputStream,
+        buffer: ByteArray,
+        maxBytes: Int,
+    ): Int =
+        withContext(Dispatchers.IO) {
             try {
-                val stream = process.inputStream
-                val avail = stream.available()
-                if (avail > 0) {
-                    val count = stream.read(buffer, 0, minOf(avail, buffer.size))
-                    return@withContext count
-                }
-                if (!process.isAlive) {
-                    val count = stream.read(buffer, 0, buffer.size)
-                    return@withContext if (count > 0) count else -1
-                }
-                Thread.sleep(minOf(timeoutMs.toLong().coerceAtLeast(1L), 50L))
-                val postAvail = stream.available()
-                if (postAvail > 0 || !process.isAlive) {
-                    val count = stream.read(buffer, 0, buffer.size)
-                    if (count > 0) count else -1
-                } else {
-                    0
-                }
+                stream.read(buffer, 0, maxBytes)
             } catch (_: Throwable) {
                 -1
             }
         }
-    }
 
     override suspend fun writeInput(data: ByteArray): Boolean {
         if (closed) return false
@@ -118,6 +143,8 @@ class JvmPtyProcess private constructor(
     }
 
     companion object {
+        private const val POLL_INTERVAL_MS = 25L
+
         fun spawn(spec: PtySpawnSpec): JvmPtyProcess {
             val builder =
                 ProcessBuilder(listOf(spec.executable) + spec.args)
