@@ -5,6 +5,10 @@ services:
       args:
         ORBIT_ADDONS: ${ORBIT_ADDONS:-}
         ORBIT_SKILLS: ${ORBIT_SKILLS:-}
+      secrets:
+        - gh_packages_token
+        - github_token
+        - gh_token_personal
     mem_limit: ${BACKEND_MEM_LIMIT:-12g}
     memswap_limit: ${BACKEND_MEMSWAP_LIMIT:-16g}
     ports:
@@ -42,3 +46,11 @@ services:
       - BACKEND_PORT=7681
     depends_on:
       - backend
+
+secrets:
+  gh_packages_token:
+    environment: GH_PACKAGES_TOKEN
+  github_token:
+    environment: GITHUB_TOKEN
+  gh_token_personal:
+    environment: GH_TOKEN_PERSONAL
