@@ -1,0 +1,882 @@
+name: Orbit Release Build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Semantic version without leading v (e.g. 0.1.0 or 0.1.0-alpha.0)'
+        type: string
+        required: true
+      tag_name:
+        description: 'Git tag name matching v<version> (e.g. v0.1.0)'
+        type: string
+        required: true
+      prerelease:
+        description: 'Whether this release is a pre-release'
+        type: boolean
+        required: true
+      track:
+        description: 'Optional pre-release track (alpha, beta, rc, snapshot)'
+        type: string
+        required: false
+        default: ''
+      make_latest:
+        description: 'Mark release as latest'
+        type: boolean
+        required: true
+      generate_release_notes:
+        description: 'Generate release notes when existing release body is empty'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  validate-and-prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      android_version_code: ${{ steps.version.outputs.android_version_code }}
+      major: ${{ steps.version.outputs.major }}
+      minor: ${{ steps.version.outputs.minor }}
+      patch: ${{ steps.version.outputs.patch }}
+    steps:
+      - name: Validate Version and Compute Android versionCode
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG_NAME: ${{ inputs.tag_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid version '${VERSION}'. Expected MAJOR.MINOR.PATCH[-prerelease]."
+            exit 1
+          fi
+
+          if [ "$TAG_NAME" != "v${VERSION}" ]; then
+            echo "::error::Tag name '${TAG_NAME}' must equal 'v${VERSION}'."
+            exit 1
+          fi
+
+          BASE_VERSION="${VERSION%%-*}"
+          IFS='.' read -r MAJOR_RAW MINOR_RAW PATCH_RAW <<< "$BASE_VERSION"
+          MAJOR=$((10#${MAJOR_RAW}))
+          MINOR=$((10#${MINOR_RAW}))
+          PATCH=$((10#${PATCH_RAW}))
+
+          if [ "$PRERELEASE" = "true" ]; then
+            if [[ "$VERSION" == *-* ]]; then
+              SUFFIX="${VERSION#*-}"
+              PRE_TRACK="${SUFFIX%%.*}"
+              ITER=0
+              if [[ "$SUFFIX" == *.* ]]; then
+                ITER_REST="${SUFFIX#*.}"
+                ITER_CAND="${ITER_REST%%.*}"
+                if [[ "$ITER_CAND" =~ ^[0-9]+$ ]]; then
+                  ITER=$((10#${ITER_CAND}))
+                fi
+              fi
+              if (( ITER < 0 )); then
+                ITER=0
+              elif (( ITER > 99 )); then
+                ITER=99
+              fi
+              case "$PRE_TRACK" in
+                snapshot) TRACK_OFFSET=0 ;;
+                alpha) TRACK_OFFSET=100 ;;
+                beta) TRACK_OFFSET=300 ;;
+                rc) TRACK_OFFSET=600 ;;
+                *) TRACK_OFFSET=50 ;;
+              esac
+            else
+              TRACK_OFFSET=50
+              ITER=0
+            fi
+          else
+            TRACK_OFFSET=999
+            ITER=0
+          fi
+
+          VERSION_CODE=$(( MAJOR * 10000000 + MINOR * 100000 + PATCH * 1000 + TRACK_OFFSET + ITER ))
+          if (( VERSION_CODE < 1 )); then
+            VERSION_CODE=1
+          elif (( VERSION_CODE > 2100000000 )); then
+            VERSION_CODE=2100000000
+          fi
+
+          echo "Computed android_version_code=${VERSION_CODE} for version=${VERSION} (major=${MAJOR}, minor=${MINOR}, patch=${PATCH}, prerelease=${PRERELEASE})"
+          {
+            echo "android_version_code=${VERSION_CODE}"
+            echo "major=${MAJOR}"
+            echo "minor=${MINOR}"
+            echo "patch=${PATCH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate Signing Secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/validate.keystore"' EXIT
+
+          MISSING_ANDROID=()
+          [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING_ANDROID+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING_ANDROID+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "${ANDROID_KEY_ALIAS}" ] && MISSING_ANDROID+=("ANDROID_KEY_ALIAS")
+          [ -z "${ANDROID_KEY_PASSWORD}" ] && MISSING_ANDROID+=("ANDROID_KEY_PASSWORD")
+
+          if [ "${#MISSING_ANDROID[@]}" -gt 0 ]; then
+            echo "::error::Missing required Android signing secrets: ${MISSING_ANDROID[*]}"
+            exit 1
+          fi
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/validate.keystore"
+          if [ ! -s "$RUNNER_TEMP/validate.keystore" ]; then
+            echo "::error::Decoded ANDROID_KEYSTORE_BASE64 is empty."
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/validate.keystore"
+
+          CERT_COUNT=0
+          [ -n "${MACOS_CERTIFICATE_P12_BASE64}" ] && CERT_COUNT=$((CERT_COUNT + 1))
+          [ -n "${MACOS_CERTIFICATE_PASSWORD}" ] && CERT_COUNT=$((CERT_COUNT + 1))
+          if [ "$CERT_COUNT" -ne 0 ] && [ "$CERT_COUNT" -ne 2 ]; then
+            echo "::error::Incomplete macOS signing configuration: set both MACOS_CERTIFICATE_P12_BASE64 and MACOS_CERTIFICATE_PASSWORD, or leave both unset."
+            exit 1
+          fi
+
+          NOTARY_COUNT=0
+          [ -n "${APPLE_NOTARY_KEY_P8_BASE64}" ] && NOTARY_COUNT=$((NOTARY_COUNT + 1))
+          [ -n "${APPLE_NOTARY_KEY_ID}" ] && NOTARY_COUNT=$((NOTARY_COUNT + 1))
+          [ -n "${APPLE_NOTARY_ISSUER_ID}" ] && NOTARY_COUNT=$((NOTARY_COUNT + 1))
+          if [ "$NOTARY_COUNT" -ne 0 ] && [ "$NOTARY_COUNT" -ne 3 ]; then
+            echo "::error::Incomplete Apple notarization configuration: set APPLE_NOTARY_KEY_P8_BASE64, APPLE_NOTARY_KEY_ID, and APPLE_NOTARY_ISSUER_ID together, or leave all unset."
+            exit 1
+          fi
+
+          if [ "$NOTARY_COUNT" -eq 3 ] && [ "$CERT_COUNT" -ne 2 ]; then
+            echo "::error::Apple notarization secrets are configured without macOS signing certificate secrets."
+            exit 1
+          fi
+
+          echo "All required Android signing secrets validated (macOS cert count=${CERT_COUNT}, notary count=${NOTARY_COUNT})."
+
+  build-android:
+    runs-on: ubuntu-latest
+    needs: validate-and-prepare
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+
+      - name: Install Android SDK
+        run: |
+          set -euo pipefail
+          cd android-app
+          mise install
+          yes | mise exec -- sdkmanager --licenses || true
+          mise exec -- sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;35.0.0" || true
+
+      - name: Decode Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          chmod 600 "$RUNNER_TEMP/release.keystore"
+          if [ ! -s "$RUNNER_TEMP/release.keystore" ]; then
+            echo "::error::Decoded release keystore is empty."
+            exit 1
+          fi
+
+      - name: Build Signed Release APK
+        env:
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ needs.validate-and-prepare.outputs.android_version_code }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd android-app
+          mise exec -- ./gradlew assembleRelease \
+            -Porbit.versionName="$VERSION" \
+            -Porbit.versionCode="$VERSION_CODE" \
+            -Porbit.releaseStoreFile="$RUNNER_TEMP/release.keystore" \
+            -Porbit.releaseStorePassword="$ANDROID_KEYSTORE_PASSWORD" \
+            -Porbit.releaseKeyAlias="$ANDROID_KEY_ALIAS" \
+            -Porbit.releaseKeyPassword="$ANDROID_KEY_PASSWORD" \
+            -PuseLocalTerminal=false \
+            --no-daemon
+
+      - name: Verify APK Signature and Stage Artifact
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          APK_PATH="android-app/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected release APK not found at ${APK_PATH}."
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "${SDK_ROOT}/build-tools" ]; then
+            SDK_ROOT="$(cd android-app && mise where android-sdk 2>/dev/null || true)"
+          fi
+
+          APKSIGNER=""
+          if [ -n "$SDK_ROOT" ] && [ -d "${SDK_ROOT}/build-tools" ]; then
+            APKSIGNER="$(find "${SDK_ROOT}/build-tools" -maxdepth 2 \( -type f -o -type l \) -name apksigner | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::Unable to locate apksigner under Android SDK build-tools (SDK_ROOT='${SDK_ROOT}')."
+            exit 1
+          fi
+
+          echo "Verifying signature using ${APKSIGNER}..."
+          (cd android-app && mise exec -- "$APKSIGNER" verify --verbose "../${APK_PATH}")
+
+          mkdir -p dist
+          cp "$APK_PATH" "dist/orbit-android-v${VERSION}.apk"
+
+      - name: Upload Android Release Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: dist/orbit-android-v${{ inputs.version }}.apk
+          if-no-files-found: error
+
+      - name: Clean Up Release Keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+  build-tui-linux:
+    runs-on: ubuntu-latest
+    needs: validate-and-prepare
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+
+      - name: Build TUI Executable (linuxX64)
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd tui-app
+          mise install
+          mise exec -- ./gradlew linkReleaseExecutableLinuxX64 -PuseLocalTerminal=false --no-daemon
+
+      - name: Stage and Archive TUI (linux-x64)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          BIN_PATH="tui-app/build/bin/linuxX64/releaseExecutable/orbit-tui.kexe"
+          if [ ! -f "$BIN_PATH" ]; then
+            echo "::error::Expected binary not found at ${BIN_PATH}."
+            exit 1
+          fi
+
+          mkdir -p stage dist
+          cp "$BIN_PATH" stage/orbit-tui
+          chmod 0755 stage/orbit-tui
+          tar -C stage -czf "dist/orbit-tui-v${VERSION}-linux-x64.tar.gz" orbit-tui
+
+      - name: Upload TUI Linux Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-tui-linux
+          path: dist/orbit-tui-v${{ inputs.version }}-linux-x64.tar.gz
+          if-no-files-found: error
+
+  build-tui-macos:
+    runs-on: macos-latest
+    needs: validate-and-prepare
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      macos_signing_mode: ${{ steps.sign.outputs.macos_signing_mode }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+
+      - name: Build TUI Executables (macosArm64 & macosX64)
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd tui-app
+          mise install
+          mise exec -- ./gradlew linkReleaseExecutableMacosArm64 linkReleaseExecutableMacosX64 -PuseLocalTerminal=false --no-daemon
+
+      - name: Stage macOS Binaries
+        run: |
+          set -euo pipefail
+          ARM_BIN="tui-app/build/bin/macosArm64/releaseExecutable/orbit-tui.kexe"
+          X64_BIN="tui-app/build/bin/macosX64/releaseExecutable/orbit-tui.kexe"
+          if [ ! -f "$ARM_BIN" ] || [ ! -f "$X64_BIN" ]; then
+            echo "::error::Expected macOS binaries not found (${ARM_BIN}, ${X64_BIN})."
+            exit 1
+          fi
+
+          mkdir -p stage/arm64 stage/x64
+          cp "$ARM_BIN" stage/arm64/orbit-tui
+          cp "$X64_BIN" stage/x64/orbit-tui
+          chmod 0755 stage/arm64/orbit-tui stage/x64/orbit-tui
+
+      - name: Code Sign and Optionally Notarize macOS Binaries
+        id: sign
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/orbit-signing.keychain-db"
+
+          if [ -n "${MACOS_CERTIFICATE_P12_BASE64}" ] && [ -n "${MACOS_CERTIFICATE_PASSWORD}" ]; then
+            printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/cert.p12"
+            chmod 600 "$RUNNER_TEMP/cert.p12"
+
+            KEYCHAIN_PASS="$(openssl rand -base64 32)"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            EXISTING_KEYCHAINS=()
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              line="${line%"${line##*[![:space:]]}"}"
+              line="${line#\"}"
+              line="${line%\"}"
+              [ -n "$line" ] && EXISTING_KEYCHAINS+=("$line")
+            done < <(security list-keychains -d user)
+            if [ "${#EXISTING_KEYCHAINS[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
+            else
+              security list-keychains -d user -s "$KEYCHAIN_PATH"
+            fi
+
+            if [ -n "${MACOS_SIGNING_IDENTITY}" ]; then
+              IDENTITY="$MACOS_SIGNING_IDENTITY"
+            else
+              IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1 || true)"
+            fi
+
+            if [ -z "$IDENTITY" ]; then
+              echo "::error::Could not resolve a Developer ID Application signing identity."
+              exit 1
+            fi
+            echo "Signing macOS binaries with identity: ${IDENTITY}"
+
+            for BIN in stage/arm64/orbit-tui stage/x64/orbit-tui; do
+              codesign --force --options runtime --timestamp --keychain "$KEYCHAIN_PATH" --sign "$IDENTITY" "$BIN"
+              codesign --verify --strict --verbose=2 "$BIN"
+            done
+
+            if [ -n "${APPLE_NOTARY_KEY_P8_BASE64}" ] && [ -n "${APPLE_NOTARY_KEY_ID}" ] && [ -n "${APPLE_NOTARY_ISSUER_ID}" ]; then
+              printf '%s' "$APPLE_NOTARY_KEY_P8_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
+              chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+
+              for ARCH in arm64 x64; do
+                ZIP_PATH="$RUNNER_TEMP/orbit-tui-${ARCH}.zip"
+                JSON_PATH="$RUNNER_TEMP/notary-${ARCH}.json"
+                ditto -c -k --keepParent "stage/${ARCH}/orbit-tui" "$ZIP_PATH"
+                xcrun notarytool submit "$ZIP_PATH" \
+                  --key "$RUNNER_TEMP/AuthKey.p8" \
+                  --key-id "$APPLE_NOTARY_KEY_ID" \
+                  --issuer "$APPLE_NOTARY_ISSUER_ID" \
+                  --wait \
+                  --output-format json > "$JSON_PATH"
+
+                STATUS="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$JSON_PATH")"
+                SUB_ID="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$JSON_PATH")"
+                echo "Notarization (${ARCH}): id=${SUB_ID} status=${STATUS}"
+
+                if [ "$STATUS" != "Accepted" ]; then
+                  echo "::error::Notarization failed for ${ARCH} (status=${STATUS})."
+                  cat "$JSON_PATH"
+                  if [ -n "$SUB_ID" ]; then
+                    xcrun notarytool log "$SUB_ID" \
+                      --key "$RUNNER_TEMP/AuthKey.p8" \
+                      --key-id "$APPLE_NOTARY_KEY_ID" \
+                      --issuer "$APPLE_NOTARY_ISSUER_ID" || true
+                  fi
+                  exit 1
+                fi
+              done
+
+              echo "macos_signing_mode=notarized" >> "$GITHUB_OUTPUT"
+            else
+              echo "macos_signing_mode=signed" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "No macOS signing certificate configured; applying ad-hoc signatures."
+            for BIN in stage/arm64/orbit-tui stage/x64/orbit-tui; do
+              codesign --force --sign - "$BIN"
+              codesign --verify --verbose=2 "$BIN"
+            done
+            echo "macos_signing_mode=adhoc" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Archive macOS TUI Artifacts
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -C stage/arm64 -czf "dist/orbit-tui-v${VERSION}-macos-arm64.tar.gz" orbit-tui
+          tar -C stage/x64 -czf "dist/orbit-tui-v${VERSION}-macos-x64.tar.gz" orbit-tui
+
+      - name: Upload macOS TUI Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-tui-macos
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Clean Up Signing Keychain and Temporary Files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/orbit-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP"/orbit-tui-*.zip "$RUNNER_TEMP"/notary-*.json
+
+  build-backend-binaries:
+    runs-on: ubuntu-latest
+    needs: validate-and-prepare
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+
+      - name: Build Backend Native Executables (linuxX64 & linuxArm64)
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd backend
+          mise install
+          mise exec -- ./gradlew \
+            :server:linkReleaseExecutableLinuxX64 \
+            :server:linkReleaseExecutableLinuxArm64 \
+            :hud:linkReleaseExecutableLinuxX64 \
+            :hud:linkReleaseExecutableLinuxArm64 \
+            -PuseLocalTerminal=false \
+            --no-daemon
+
+      - name: Stage and Archive Backend Binaries
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p stage/linux-x64 stage/linux-arm64 dist
+
+          cp backend/server/build/bin/linuxX64/releaseExecutable/orbit-server.kexe stage/linux-x64/orbit-server
+          cp backend/hud/build/bin/linuxX64/releaseExecutable/orbit-hud.kexe stage/linux-x64/orbit-hud
+          cp backend/server/build/bin/linuxArm64/releaseExecutable/orbit-server.kexe stage/linux-arm64/orbit-server
+          cp backend/hud/build/bin/linuxArm64/releaseExecutable/orbit-hud.kexe stage/linux-arm64/orbit-hud
+
+          chmod 0755 stage/linux-x64/orbit-server stage/linux-x64/orbit-hud stage/linux-arm64/orbit-server stage/linux-arm64/orbit-hud
+
+          tar -C stage/linux-x64 -czf "dist/orbit-backend-v${VERSION}-linux-x64.tar.gz" orbit-server orbit-hud
+          tar -C stage/linux-arm64 -czf "dist/orbit-backend-v${VERSION}-linux-arm64.tar.gz" orbit-server orbit-hud
+
+      - name: Upload Backend Release Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-backend
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  build-frontend-bundle:
+    runs-on: ubuntu-latest
+    needs: validate-and-prepare
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Frontend Bundle
+        run: |
+          set -euo pipefail
+          cd frontend
+          npm ci
+          npm run build
+
+      - name: Archive Frontend Bundle
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -C frontend/dist -czf "dist/orbit-web-v${VERSION}.tar.gz" .
+
+      - name: Upload Frontend Release Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-frontend
+          path: dist/orbit-web-v${{ inputs.version }}.tar.gz
+          if-no-files-found: error
+
+  publish-docker:
+    runs-on: ubuntu-latest
+    needs: validate-and-prepare
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: orbit-backend
+            context: '.'
+            file: Dockerfile
+            pass_github_secret: true
+          - name: orbit-frontend
+            context: './frontend'
+            file: frontend/Dockerfile
+            pass_github_secret: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute Docker Metadata
+        id: meta
+        env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          TRACK: ${{ inputs.track }}
+          MAJOR: ${{ needs.validate-and-prepare.outputs.major }}
+          MINOR: ${{ needs.validate-and-prepare.outputs.minor }}
+        run: |
+          set -euo pipefail
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER}/${NAME}"
+
+          TAGS=("${IMAGE}:${VERSION}")
+          if [ "$PRERELEASE" != "true" ]; then
+            TAGS+=("${IMAGE}:${MAJOR}.${MINOR}")
+            TAGS+=("${IMAGE}:${MAJOR}")
+            TAGS+=("${IMAGE}:latest")
+          elif [ -n "$TRACK" ]; then
+            TAGS+=("${IMAGE}:${TRACK}")
+          fi
+
+          {
+            echo "image=${IMAGE}"
+            echo "tags<<EOF"
+            printf '%s\n' "${TAGS[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Publishing ${IMAGE} with tags:"
+          printf '  %s\n' "${TAGS[@]}"
+
+      - name: Build and Push Image (with GitHub Packages secret)
+        if: ${{ matrix.pass_github_secret }}
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: GITHUB_ACTOR=${{ github.actor }}
+          secrets: github_token=${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Build and Push Image
+        if: ${{ !matrix.pass_github_secret }}
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs:
+      - validate-and-prepare
+      - build-android
+      - build-tui-linux
+      - build-tui-macos
+      - build-backend-binaries
+      - build-frontend-bundle
+      - publish-docker
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download All Release Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify Assets and Generate SHA-256 Checksums
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          EXPECTED=(
+            "orbit-android-v${VERSION}.apk"
+            "orbit-tui-v${VERSION}-macos-arm64.tar.gz"
+            "orbit-tui-v${VERSION}-macos-x64.tar.gz"
+            "orbit-tui-v${VERSION}-linux-x64.tar.gz"
+            "orbit-backend-v${VERSION}-linux-x64.tar.gz"
+            "orbit-backend-v${VERSION}-linux-arm64.tar.gz"
+            "orbit-web-v${VERSION}.tar.gz"
+          )
+
+          MISSING=()
+          for FILE in "${EXPECTED[@]}"; do
+            if [ ! -f "release-assets/${FILE}" ]; then
+              MISSING+=("$FILE")
+            fi
+          done
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing expected release assets: ${MISSING[*]}"
+            exit 1
+          fi
+
+          (cd release-assets && sha256sum "${EXPECTED[@]}" > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Build Release Body with Downloads Block
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          TAG_NAME: ${{ inputs.tag_name }}
+          GENERATE_NOTES: ${{ inputs.generate_release_notes }}
+          MACOS_SIGNING_MODE: ${{ needs.build-tui-macos.outputs.macos_signing_mode }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f existing_body.md' EXIT
+
+          gh release view "$TAG_NAME" --json body -q '.body' > existing_body.md 2>/dev/null || : > existing_body.md
+          if [ -z "$(tr -d '[:space:]' < existing_body.md)" ] && [ "$GENERATE_NOTES" = "true" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f "tag_name=${TAG_NAME}" -f "target_commitish=${GITHUB_SHA}" --jq '.body' > existing_body.md
+          fi
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          owner = os.environ["GITHUB_REPOSITORY_OWNER"].lower()
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG_NAME"]
+          signing_mode = os.environ.get("MACOS_SIGNING_MODE", "adhoc")
+          existing_body = Path("existing_body.md").read_text(encoding="utf-8") if Path("existing_body.md").exists() else ""
+
+          assets_dir = Path("release-assets")
+          checksums = {}
+          for line in (assets_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              parts = line.split()
+              if len(parts) >= 2:
+                  checksums[parts[1].lstrip("*")] = parts[0]
+
+          def fmt_size(num_bytes: int) -> str:
+              size = float(num_bytes)
+              for unit in ("B", "KB", "MB", "GB"):
+                  if size < 1024.0 or unit == "GB":
+                      return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+                  size /= 1024.0
+              return f"{num_bytes} B"
+
+          signing_labels = {
+              "notarized": "Developer ID Signed & Notarized",
+              "signed": "Developer ID Signed",
+              "adhoc": "Ad-Hoc Signed",
+          }
+          signing_label = signing_labels.get(signing_mode, "Ad-Hoc Signed")
+
+          artifacts = [
+              (f"orbit-android-v{version}.apk", "Android (Universal APK, minSdk 29+)"),
+              (f"orbit-tui-v{version}-macos-arm64.tar.gz", f"macOS arm64 ({signing_label})"),
+              (f"orbit-tui-v{version}-macos-x64.tar.gz", f"macOS x86_64 ({signing_label})"),
+              (f"orbit-tui-v{version}-linux-x64.tar.gz", "Linux x86_64"),
+              (f"orbit-backend-v{version}-linux-x64.tar.gz", "Linux x86_64 (orbit-server + orbit-hud)"),
+              (f"orbit-backend-v{version}-linux-arm64.tar.gz", "Linux arm64 (orbit-server + orbit-hud)"),
+              (f"orbit-web-v{version}.tar.gz", "Static Web Bundle"),
+          ]
+
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          rows = []
+          for filename, platform in artifacts:
+              size = fmt_size((assets_dir / filename).stat().st_size)
+              sha = checksums.get(filename, "unknown")
+              rows.append(f"| `{filename}` | {platform} | {size} | `{sha}` | [Download]({base_url}/{filename}) |")
+
+          quarantine_lines = []
+          if signing_mode != "notarized":
+              quarantine_lines = [
+                  "# If downloaded via a web browser, clear Gatekeeper quarantine once:",
+                  "xattr -d com.apple.quarantine orbit-tui 2>/dev/null || true",
+              ]
+
+          downloads_lines = [
+              "<!-- orbit-downloads-start -->",
+              "## Downloads",
+              "",
+              "| Artifact | Platform | Size | SHA-256 | Download |",
+              "| --- | --- | --- | --- | --- |",
+              *rows,
+              "",
+              f"Checksums file: [`SHA256SUMS.txt`]({base_url}/SHA256SUMS.txt)",
+              "",
+              "### Container Images (GHCR)",
+              "",
+              "| Image | Architectures | Tag |",
+              "| --- | --- | --- |",
+              f"| `ghcr.io/{owner}/orbit-backend` | `linux/amd64`, `linux/arm64` | `{version}` |",
+              f"| `ghcr.io/{owner}/orbit-frontend` | `linux/amd64`, `linux/arm64` | `{version}` |",
+              "",
+              "```bash",
+              f"docker pull ghcr.io/{owner}/orbit-backend:{version}",
+              f"docker pull ghcr.io/{owner}/orbit-frontend:{version}",
+              "```",
+              "",
+              "### Quick Start",
+              "",
+              "**macOS (Apple Silicon)**",
+              "```bash",
+              f"curl -fsSL {base_url}/orbit-tui-v{version}-macos-arm64.tar.gz | tar -xz",
+              *quarantine_lines,
+              "./orbit-tui",
+              "```",
+              "",
+              "**Linux (x86_64)**",
+              "```bash",
+              f"curl -fsSL {base_url}/orbit-tui-v{version}-linux-x64.tar.gz | tar -xz",
+              "./orbit-tui",
+              "```",
+              "",
+              "**Android**",
+              f"Download [`orbit-android-v{version}.apk`]({base_url}/orbit-android-v{version}.apk) and install via your device or `adb install orbit-android-v{version}.apk`.",
+              "<!-- orbit-downloads-end -->",
+          ]
+          downloads_block = "\n".join(downloads_lines)
+
+          cleaned = re.sub(
+              r"<!-- orbit-downloads-start -->.*?<!-- orbit-downloads-end -->",
+              "",
+              existing_body,
+              flags=re.DOTALL,
+          ).strip()
+
+          if cleaned:
+              final_body = f"{cleaned}\n\n{downloads_block}\n"
+          else:
+              final_body = f"{downloads_block}\n"
+
+          Path("release_body.md").write_text(final_body, encoding="utf-8")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write(downloads_block + "\n")
+          PY
+
+      - name: Publish GitHub Release Assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag_name }}
+          name: ${{ inputs.tag_name }}
+          prerelease: ${{ inputs.prerelease }}
+          draft: false
+          make_latest: ${{ inputs.make_latest }}
+          body_path: release_body.md
+          append_body: false
+          generate_release_notes: false
+          files: release-assets/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

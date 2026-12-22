@@ -1,0 +1,89 @@
+name: Publish Production Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Production tag to build (e.g. v0.1.0). Defaults to latest non-prerelease tag or v0.1.0.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+      generate_release_notes: ${{ steps.resolve.outputs.generate_release_notes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Production Version and Tag
+        id: resolve
+        env:
+          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          TAG_NAME="${RELEASE_TAG_NAME:-}"
+          if [ -z "$TAG_NAME" ]; then
+            TAG_NAME="${INPUT_TAG_NAME:-}"
+          fi
+          if [ -z "$TAG_NAME" ]; then
+            TAG_NAME="$(gh release list --exclude-drafts --exclude-pre-releases -L 1 --json tagName -q '.[0].tagName' 2>/dev/null || echo "")"
+          fi
+          if [ -z "$TAG_NAME" ] || [ "$TAG_NAME" = "null" ]; then
+            TAG_NAME="$(git describe --tags --abbrev=0 --exclude='*-*' 2>/dev/null || echo "")"
+          fi
+          if [ -z "$TAG_NAME" ] || [ "$TAG_NAME" = "null" ]; then
+            TAG_NAME="v0.1.0"
+          fi
+
+          TAG_NAME="v${TAG_NAME#v}"
+          VERSION="${TAG_NAME#v}"
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Production release tag '${TAG_NAME}' must match vMAJOR.MINOR.PATCH (pre-release tags are rejected)."
+            exit 1
+          fi
+
+          EXISTING_BODY="$(gh release view "$TAG_NAME" --json body -q '.body' 2>/dev/null || true)"
+          if [ -n "$(printf '%s' "$EXISTING_BODY" | tr -d '[:space:]')" ]; then
+            GENERATE_NOTES="false"
+          else
+            GENERATE_NOTES="true"
+          fi
+
+          echo "Resolved production release: tag_name=${TAG_NAME}, version=${VERSION}, generate_release_notes=${GENERATE_NOTES}"
+          {
+            echo "version=${VERSION}"
+            echo "tag_name=${TAG_NAME}"
+            echo "generate_release_notes=${GENERATE_NOTES}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-and-publish:
+    needs: resolve-version
+    uses: ./.github/workflows/release-build.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.resolve-version.outputs.version }}
+      tag_name: ${{ needs.resolve-version.outputs.tag_name }}
+      prerelease: false
+      make_latest: true
+      generate_release_notes: ${{ needs.resolve-version.outputs.generate_release_notes == 'true' }}

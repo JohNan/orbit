@@ -41,6 +41,27 @@ The project files are modularized for clarity and maintainability:
 *   **[`examples/mcp/`](examples/mcp/)**: Recipes for user-owned `~/.gemini/config/mcp_config.json` entries and OAuth credential mounts via `~/.config/orbit/compose.override.yml`.
 *   **[`frontend/src/main.ts`](frontend/src/main.ts)**: Frontend application entrypoint containing the xterm.js settings, tab handling, theme options, and WebSocket keep-alive loops.
 
+## Downloads & Pre-Built Releases
+
+Pre-built binaries, APKs, and checksums are published on [GitHub Releases](https://github.com/JohNan/orbit/releases):
+
+| Asset | Filename | Notes |
+| :--- | :--- | :--- |
+| **Android Companion APK** | `orbit-android-v<version>.apk` | Signed, R8-minified (`minSdk 29`) |
+| **Orbit TUI Client** | `orbit-tui-v<version>-{macos-arm64,macos-x64,linux-x64}.tar.gz` | Standalone native binary |
+| **Orbit Backend Binaries** | `orbit-backend-v<version>-{linux-x64,linux-arm64}.tar.gz` | `orbit-server` + `orbit-hud` |
+| **Orbit Web UI Static Bundle** | `orbit-web-v<version>.tar.gz` | Production static bundle |
+| **Checksums** | `SHA256SUMS.txt` | SHA-256 verification checksums |
+
+Multi-arch container images are published to GitHub Container Registry (GHCR):
+
+```bash
+docker pull ghcr.io/johnan/orbit-backend:latest
+docker pull ghcr.io/johnan/orbit-frontend:latest
+```
+
+Pre-release track tags (`:alpha`, `:beta`, `:rc`, `:snapshot`) are published separately and do not overwrite `:latest`.
+
 ## Quickstart & Running the Application
 
 Run the interactive setup wizard to choose your workspace directory, runtime addons (`ORBIT_ADDONS`), workflow skills (`ORBIT_SKILLS`), and personal overlay directory (`ORBIT_CONFIG_DIR`, default `~/.config/orbit`):
