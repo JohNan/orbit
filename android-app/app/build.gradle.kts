@@ -23,11 +23,44 @@ android {
             )?.toIntOrNull()
                 ?.coerceAtLeast(1)
                 ?: 1
+        val orbitVersionName =
+            (
+                providers.gradleProperty("orbit.versionName").orNull
+                    ?: providers.environmentVariable("ORBIT_VERSION_NAME").orNull
+            )?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: "1.0.0"
         versionCode = orbitVersionCode
-        versionName = "1.0.0"
+        versionName = orbitVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    val releaseStoreFile =
+        (
+            providers.gradleProperty("orbit.releaseStoreFile").orNull
+                ?: providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+        )?.takeIf { it.isNotBlank() }
+    val releaseStorePassword =
+        (
+            providers.gradleProperty("orbit.releaseStorePassword").orNull
+                ?: providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+        )?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias =
+        (
+            providers.gradleProperty("orbit.releaseKeyAlias").orNull
+                ?: providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+        )?.takeIf { it.isNotBlank() }
+    val releaseKeyPassword =
+        (
+            providers.gradleProperty("orbit.releaseKeyPassword").orNull
+                ?: providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+        )?.takeIf { it.isNotBlank() }
+    val hasReleaseSigning =
+        releaseStoreFile != null &&
+            releaseStorePassword != null &&
+            releaseKeyAlias != null &&
+            releaseKeyPassword != null
 
     signingConfigs {
         create("sharedDebug") {
@@ -36,6 +69,19 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (
+            releaseStoreFile != null &&
+            releaseStorePassword != null &&
+            releaseKeyAlias != null &&
+            releaseKeyPassword != null
+        ) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -43,6 +89,9 @@ android {
             signingConfig = signingConfigs.getByName("sharedDebug")
         }
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

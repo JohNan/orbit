@@ -1,7 +1,9 @@
+# syntax=docker/dockerfile:1
 # Stage 1: Build native orbit-server and orbit-hud binaries with Kotlin/Native
 FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS backend-builder
 
 ARG TARGETARCH
+ARG GITHUB_ACTOR=""
 ENV DEBIAN_FRONTEND=noninteractive
 ENV HOME=/root
 
@@ -15,7 +17,12 @@ COPY backend/ .
 
 RUN --mount=type=cache,id=orbit-backend-gradle,target=/root/.gradle,sharing=locked \
     --mount=type=cache,id=orbit-backend-konan,target=/root/.konan,sharing=locked \
-    chmod +x ./gradlew \
+    --mount=type=secret,id=github_token,required=false \
+    if [ -s /run/secrets/github_token ]; then \
+        export GITHUB_TOKEN="$(tr -d '\r\n' < /run/secrets/github_token)"; \
+        export GITHUB_ACTOR="${GITHUB_ACTOR:-token}"; \
+    fi \
+    && chmod +x ./gradlew \
     && ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && if [ "$ARCH" = "arm64" ]; then \
            TARGET="linuxArm64"; \
