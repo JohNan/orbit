@@ -1,10 +1,10 @@
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 ktlint = "15.0.1"
 terminal-emulator = "1.2.2"
 coroutines = "1.11.0"
 serialization-json = "1.13.0"
-ktor = "3.6.1"
+ktor = "3.6.3"
 
 [libraries]
 terminal-core = { group = "io.github.johnan", name = "terminal-core", version.ref = "terminal-emulator" }
