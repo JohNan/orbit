@@ -48,7 +48,7 @@ Pre-built binaries, APKs, and checksums are published on [GitHub Releases](https
 | Asset | Filename | Notes |
 | :--- | :--- | :--- |
 | **Android Companion APK** | `orbit-android-v<version>.apk` | Signed, R8-minified (`minSdk 29`) |
-| **Orbit TUI Client** | `orbit-tui-v<version>-{macos-arm64,macos-x64,linux-x64}.tar.gz` | Standalone native binary |
+| **Orbit TUI Client** | `orbit-tui-v<version>-{macos-arm64,linux-x64}.tar.gz` | Standalone native binary |
 | **Orbit Backend Binaries** | `orbit-backend-v<version>-{linux-x64,linux-arm64}.tar.gz` | `orbit-server` + `orbit-hud` |
 | **Orbit Web UI Static Bundle** | `orbit-web-v<version>.tar.gz` | Production static bundle |
 | **Checksums** | `SHA256SUMS.txt` | SHA-256 verification checksums |
@@ -292,7 +292,6 @@ mise exec -- ./gradlew jvmTest macosArm64Test
 
 # Build release native binary for your platform
 mise exec -- ./gradlew linkReleaseExecutableMacosArm64   # macOS Apple Silicon (M1/M2/M3/M4)
-mise exec -- ./gradlew linkReleaseExecutableMacosX64     # macOS Intel
 mise exec -- ./gradlew linkReleaseExecutableLinuxX64     # Linux X64
 ```
 

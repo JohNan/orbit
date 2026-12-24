@@ -331,7 +331,7 @@ jobs:
       - name: Setup mise
         uses: jdx/mise-action@v5
 
-      - name: Build TUI Executables (macosArm64 & macosX64)
+      - name: Build TUI Executable (macosArm64)
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
@@ -340,22 +340,20 @@ jobs:
           set -euo pipefail
           cd tui-app
           mise install
-          mise exec -- ./gradlew linkReleaseExecutableMacosArm64 linkReleaseExecutableMacosX64 -PuseLocalTerminal=false --no-daemon
+          mise exec -- ./gradlew linkReleaseExecutableMacosArm64 -PuseLocalTerminal=false --no-daemon
 
-      - name: Stage macOS Binaries
+      - name: Stage macOS Binary
         run: |
           set -euo pipefail
           ARM_BIN="tui-app/build/bin/macosArm64/releaseExecutable/orbit-tui.kexe"
-          X64_BIN="tui-app/build/bin/macosX64/releaseExecutable/orbit-tui.kexe"
-          if [ ! -f "$ARM_BIN" ] || [ ! -f "$X64_BIN" ]; then
-            echo "::error::Expected macOS binaries not found (${ARM_BIN}, ${X64_BIN})."
+          if [ ! -f "$ARM_BIN" ]; then
+            echo "::error::Expected macOS binary not found (${ARM_BIN})."
             exit 1
           fi
 
-          mkdir -p stage/arm64 stage/x64
+          mkdir -p stage/arm64
           cp "$ARM_BIN" stage/arm64/orbit-tui
-          cp "$X64_BIN" stage/x64/orbit-tui
-          chmod 0755 stage/arm64/orbit-tui stage/x64/orbit-tui
+          chmod 0755 stage/arm64/orbit-tui
 
       - name: Code Sign and Optionally Notarize macOS Binaries
         id: sign
@@ -408,7 +406,7 @@ jobs:
             fi
             echo "Signing macOS binaries with identity: ${IDENTITY}"
 
-            for BIN in stage/arm64/orbit-tui stage/x64/orbit-tui; do
+            for BIN in stage/arm64/orbit-tui; do
               codesign --force --options runtime --timestamp --keychain "$KEYCHAIN_PATH" --sign "$IDENTITY" "$BIN"
               codesign --verify --strict --verbose=2 "$BIN"
             done
@@ -417,7 +415,7 @@ jobs:
               printf '%s' "$APPLE_NOTARY_KEY_P8_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
               chmod 600 "$RUNNER_TEMP/AuthKey.p8"
 
-              for ARCH in arm64 x64; do
+              for ARCH in arm64; do
                 ZIP_PATH="$RUNNER_TEMP/orbit-tui-${ARCH}.zip"
                 JSON_PATH="$RUNNER_TEMP/notary-${ARCH}.json"
                 ditto -c -k --keepParent "stage/${ARCH}/orbit-tui" "$ZIP_PATH"
@@ -451,7 +449,7 @@ jobs:
             fi
           else
             echo "No macOS signing certificate configured; applying ad-hoc signatures."
-            for BIN in stage/arm64/orbit-tui stage/x64/orbit-tui; do
+            for BIN in stage/arm64/orbit-tui; do
               codesign --force --sign - "$BIN"
               codesign --verify --verbose=2 "$BIN"
             done
@@ -465,7 +463,6 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           tar -C stage/arm64 -czf "dist/orbit-tui-v${VERSION}-macos-arm64.tar.gz" orbit-tui
-          tar -C stage/x64 -czf "dist/orbit-tui-v${VERSION}-macos-x64.tar.gz" orbit-tui
 
       - name: Upload macOS TUI Artifacts
         uses: actions/upload-artifact@v7
@@ -707,7 +704,6 @@ jobs:
           EXPECTED=(
             "orbit-android-v${VERSION}.apk"
             "orbit-tui-v${VERSION}-macos-arm64.tar.gz"
-            "orbit-tui-v${VERSION}-macos-x64.tar.gz"
             "orbit-tui-v${VERSION}-linux-x64.tar.gz"
             "orbit-backend-v${VERSION}-linux-x64.tar.gz"
             "orbit-backend-v${VERSION}-linux-arm64.tar.gz"
@@ -781,7 +777,6 @@ jobs:
           artifacts = [
               (f"orbit-android-v{version}.apk", "Android (Universal APK, minSdk 29+)"),
               (f"orbit-tui-v{version}-macos-arm64.tar.gz", f"macOS arm64 ({signing_label})"),
-              (f"orbit-tui-v{version}-macos-x64.tar.gz", f"macOS x86_64 ({signing_label})"),
               (f"orbit-tui-v{version}-linux-x64.tar.gz", "Linux x86_64"),
               (f"orbit-backend-v{version}-linux-x64.tar.gz", "Linux x86_64 (orbit-server + orbit-hud)"),
               (f"orbit-backend-v{version}-linux-arm64.tar.gz", "Linux arm64 (orbit-server + orbit-hud)"),
