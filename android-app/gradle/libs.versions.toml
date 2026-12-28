@@ -4,7 +4,7 @@ kotlin = "2.5.0"
 ktlint = "15.0.1"
 
 # Terminal Emulator
-terminal-emulator = "1.2.2"
+terminal-emulator = "1.2.4"
 
 # AndroidX Core & Lifecycle
 core-ktx = "1.13.1"
