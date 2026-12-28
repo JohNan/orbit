@@ -9,7 +9,6 @@ kotlin {
 
     listOf(
         macosArm64(),
-        macosX64(),
         linuxX64(),
     ).forEach { target ->
         target.binaries {

@@ -1,0 +1,82 @@
+name: Release Drafter
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: release-drafter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update_draft_release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Calculate Next Version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          LATEST_TAG=$(gh release list --exclude-drafts --exclude-pre-releases -L 1 --json tagName -q '.[0].tagName' 2>/dev/null || echo "")
+          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
+            LATEST_TAG=$(git describe --tags --abbrev=0 --exclude='*-*' 2>/dev/null || echo "")
+          fi
+
+          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
+            echo "No existing releases or tags found. Defaulting to initial version v0.1.0."
+            VERSION_NAME="0.1.0"
+            LATEST_TAG=""
+          else
+            VERSION_NO_V="${LATEST_TAG#v}"
+            VERSION_NO_V="${VERSION_NO_V%%-*}"
+            IFS='.' read -r major minor patch <<< "$VERSION_NO_V"
+            major=$((10#${major:-0}))
+            minor=$((10#${minor:-1}))
+            patch=$((10#${patch:-0} + 1))
+            VERSION_NAME="${major}.${minor}.${patch}"
+          fi
+
+          {
+            echo "version_name=${VERSION_NAME}"
+            echo "previous_tag=${LATEST_TAG}"
+          } >> "$GITHUB_ENV"
+          echo "Calculated Next Release Version: ${VERSION_NAME}"
+
+      - name: Generate Release Notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          NOTES_ARGS=(-f "tag_name=v${version_name}" -f "target_commitish=${GITHUB_SHA}")
+          if [ -n "${previous_tag:-}" ] && [ "${previous_tag}" != "null" ]; then
+            NOTES_ARGS+=(-f "previous_tag_name=${previous_tag}")
+          fi
+
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${NOTES_ARGS[@]}" --jq '.body' > release_notes.md
+          cat release_notes.md
+
+      - name: Create or Update Draft Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ env.version_name }}
+          name: v${{ env.version_name }}
+          prerelease: false
+          draft: true
+          body_path: release_notes.md
+          append_body: false
+          generate_release_notes: false
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

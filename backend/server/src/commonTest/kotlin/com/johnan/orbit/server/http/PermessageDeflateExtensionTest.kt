@@ -201,4 +201,29 @@ class PermessageDeflateExtensionTest {
             receiver.processIncomingFrame(compressed)
         }
     }
+
+    @Test
+    fun repeatedIdenticalFramesProduceIdenticalWireBytesWithNoContextTakeover() {
+        val sender = PermessageDeflateExtension.install { minCompressBytes = 64 }
+        sender.serverNegotiation(listOf(WebSocketExtensionHeader("permessage-deflate", emptyList())))
+        val receiver = PermessageDeflateExtension.install { maxInflatedBytes = 64 * 1024 }
+        receiver.clientNegotiation(listOf(WebSocketExtensionHeader("permessage-deflate", emptyList())))
+
+        val payloadA = ("0\u001b[32morbit-terminal-frame-a\u001b[0m\r\n").repeat(30).encodeToByteArray()
+        val payloadB = ("0\u001b[33morbit-terminal-frame-b\u001b[0m\r\n").repeat(30).encodeToByteArray()
+
+        val baselineA = sender.processOutgoingFrame(Frame.Binary(fin = true, data = payloadA))
+        assertTrue(baselineA.rsv1)
+
+        repeat(50) {
+            val outB = sender.processOutgoingFrame(Frame.Binary(fin = true, data = payloadB))
+            assertTrue(outB.rsv1)
+            assertContentEquals(payloadB, receiver.processIncomingFrame(outB).data)
+
+            val outA = sender.processOutgoingFrame(Frame.Binary(fin = true, data = payloadA))
+            assertTrue(outA.rsv1)
+            assertContentEquals(baselineA.data, outA.data)
+            assertContentEquals(payloadA, receiver.processIncomingFrame(outA).data)
+        }
+    }
 }

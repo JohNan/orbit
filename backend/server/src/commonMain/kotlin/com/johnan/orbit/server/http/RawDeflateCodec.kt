@@ -24,40 +24,37 @@ expect object RawDeflateCodec {
         input: ByteArray,
         maxOutputBytes: Int,
     ): ByteArray
+
+    internal fun deflateInitCount(): Long
+
+    internal fun inflateInitCount(): Long
 }
+
+internal const val MAX_POOL_SIZE: Int = 8
+internal const val DEFAULT_SCRATCH_CAPACITY: Int = 4096
+internal const val MAX_RETAINED_SCRATCH_BYTES: Int = 64 * 1024
 
 internal val RFC7692_TRAILER =
     byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0xFF.toByte())
 
-internal fun stripRfc7692Trailer(bytes: ByteArray): ByteArray {
-    if (bytes.size >= 4 &&
-        bytes[bytes.size - 4] == RFC7692_TRAILER[0] &&
-        bytes[bytes.size - 3] == RFC7692_TRAILER[1] &&
-        bytes[bytes.size - 2] == RFC7692_TRAILER[2] &&
-        bytes[bytes.size - 1] == RFC7692_TRAILER[3]
+internal fun trailerStrippedLength(
+    bytes: ByteArray,
+    length: Int = bytes.size,
+): Int {
+    if (length >= 4 &&
+        bytes[length - 4] == RFC7692_TRAILER[0] &&
+        bytes[length - 3] == RFC7692_TRAILER[1] &&
+        bytes[length - 2] == RFC7692_TRAILER[2] &&
+        bytes[length - 1] == RFC7692_TRAILER[3]
     ) {
-        return bytes.copyOf(bytes.size - 4)
+        return length - 4
     }
-    return bytes
+    return length
 }
 
-internal fun appendRfc7692Trailer(input: ByteArray): ByteArray =
-    ByteArray(input.size + RFC7692_TRAILER.size).also { out ->
-        input.copyInto(out)
-        RFC7692_TRAILER.copyInto(out, destinationOffset = input.size)
+internal fun trimScratchBuffer(buffer: ByteArray): ByteArray =
+    if (buffer.size > MAX_RETAINED_SCRATCH_BYTES) {
+        ByteArray(MAX_RETAINED_SCRATCH_BYTES)
+    } else {
+        buffer
     }
-
-internal fun flattenChunks(
-    chunks: List<ByteArray>,
-    totalSize: Int,
-): ByteArray {
-    if (chunks.isEmpty()) return ByteArray(0)
-    if (chunks.size == 1) return chunks[0]
-    val result = ByteArray(totalSize)
-    var offset = 0
-    for (chunk in chunks) {
-        chunk.copyInto(result, destinationOffset = offset)
-        offset += chunk.size
-    }
-    return result
-}

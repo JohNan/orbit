@@ -1,9 +1,14 @@
 package com.johnan.orbit.server.pty
 
-import com.johnan.orbit.server.cinterop.pty.orbit_pipe_create
-import com.johnan.orbit.server.cinterop.pty.orbit_pipe_wake
+import com.johnan.orbit.server.cinterop.pty.orbit_epoll_arm_fd
+import com.johnan.orbit.server.cinterop.pty.orbit_epoll_create
+import com.johnan.orbit.server.cinterop.pty.orbit_epoll_register_eventfd
+import com.johnan.orbit.server.cinterop.pty.orbit_epoll_remove_fd
+import com.johnan.orbit.server.cinterop.pty.orbit_epoll_wait_fds
+import com.johnan.orbit.server.cinterop.pty.orbit_eventfd_create
+import com.johnan.orbit.server.cinterop.pty.orbit_eventfd_drain
+import com.johnan.orbit.server.cinterop.pty.orbit_eventfd_wake
 import com.johnan.orbit.server.cinterop.pty.orbit_pty_close
-import com.johnan.orbit.server.cinterop.pty.orbit_pty_poll_read
 import com.johnan.orbit.server.cinterop.pty.orbit_pty_read_nonblocking
 import com.johnan.orbit.server.cinterop.pty.orbit_pty_read_proc_cwd
 import com.johnan.orbit.server.cinterop.pty.orbit_pty_resize
@@ -21,89 +26,227 @@ import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.posix.SIGKILL
 import platform.posix.SIGTERM
+import platform.posix.pthread_mutex_init
+import platform.posix.pthread_mutex_lock
+import platform.posix.pthread_mutex_t
+import platform.posix.pthread_mutex_unlock
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
+ * Process-wide `epoll` reactor multiplexing all Linux PTY master descriptor read waits onto a
+ * single dedicated OS thread so idle sessions never pin [Dispatchers.IO] workers.
+ */
+@OptIn(ExperimentalForeignApi::class, DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+internal object PosixPtyReactor {
+    private const val MAX_BATCH_EVENTS = 64
+
+    private val lockPtr =
+        nativeHeap.alloc<pthread_mutex_t>().also {
+            pthread_mutex_init(it.ptr, null)
+        }
+    private val waiters = HashMap<Int, CompletableDeferred<Unit>>()
+
+    private val epollFd: Int
+    private val eventFd: Int
+
+    init {
+        val epfd = orbit_epoll_create()
+        check(epfd >= 0) { "Failed to create epoll instance for PosixPtyReactor" }
+        val efd = orbit_eventfd_create()
+        if (efd < 0) {
+            orbit_pty_close(epfd)
+            error("Failed to create eventfd for PosixPtyReactor")
+        }
+        if (orbit_epoll_register_eventfd(epfd, efd) != 0) {
+            orbit_pty_close(efd)
+            orbit_pty_close(epfd)
+            error("Failed to register eventfd with epoll in PosixPtyReactor")
+        }
+        epollFd = epfd
+        eventFd = efd
+
+        val reactorDispatcher = newSingleThreadContext("orbit-pty-reactor")
+        CoroutineScope(reactorDispatcher).launch {
+            runReactorLoop()
+        }
+    }
+
+    private inline fun <T> withLock(block: () -> T): T {
+        pthread_mutex_lock(lockPtr.ptr)
+        return try {
+            block()
+        } finally {
+            pthread_mutex_unlock(lockPtr.ptr)
+        }
+    }
+
+    /**
+     * Registers a one-shot waiter for [fd] if [isClosed] returns false under the reactor lock.
+     *
+     * Checking [isClosed] under the same lock used by [unregisterAndComplete] guarantees that
+     * [fd] can never be armed in `epoll` after [PosixPtyProcess.close] has unregistered and
+     * closed it.
+     */
+    fun armWaiter(
+        fd: Int,
+        isClosed: () -> Boolean,
+    ): CompletableDeferred<Unit>? {
+        val waiter = CompletableDeferred<Unit>()
+        var previous: CompletableDeferred<Unit>? = null
+        val armed =
+            withLock {
+                if (isClosed()) {
+                    false
+                } else {
+                    previous = waiters.put(fd, waiter)
+                    if (orbit_epoll_arm_fd(epollFd, fd) == 0) {
+                        true
+                    } else {
+                        waiters.remove(fd)
+                        false
+                    }
+                }
+            }
+        previous?.complete(Unit)
+        return if (armed) waiter else null
+    }
+
+    /**
+     * Removes [waiter] and clears the `epoll` registration for [fd] only if [waiter] is still the
+     * active registration for [fd] (safe against FD reuse after close).
+     */
+    fun cancelWaiter(
+        fd: Int,
+        waiter: CompletableDeferred<Unit>,
+    ) {
+        withLock {
+            if (waiters[fd] === waiter) {
+                waiters.remove(fd)
+                orbit_epoll_remove_fd(epollFd, fd)
+            }
+        }
+    }
+
+    /**
+     * Removes [fd] from `epoll` and completes any active waiter before the caller closes [fd].
+     */
+    fun unregisterAndComplete(fd: Int) {
+        val waiter =
+            withLock {
+                orbit_epoll_remove_fd(epollFd, fd)
+                waiters.remove(fd)
+            }
+        if (waiter != null) {
+            waiter.complete(Unit)
+            orbit_eventfd_wake(eventFd)
+        }
+    }
+
+    private fun runReactorLoop() {
+        val readyFds = IntArray(MAX_BATCH_EVENTS)
+        val toComplete = ArrayList<CompletableDeferred<Unit>>(MAX_BATCH_EVENTS)
+        while (true) {
+            val count =
+                readyFds.usePinned { pinned ->
+                    orbit_epoll_wait_fds(epollFd, pinned.addressOf(0), MAX_BATCH_EVENTS, -1)
+                }
+            if (count <= 0) continue
+
+            toComplete.clear()
+            withLock {
+                for (i in 0 until count) {
+                    val fd = readyFds[i]
+                    if (fd == eventFd) {
+                        orbit_eventfd_drain(eventFd)
+                    } else {
+                        waiters.remove(fd)?.let { toComplete.add(it) }
+                    }
+                }
+            }
+            for (i in 0 until toComplete.size) {
+                toComplete[i].complete(Unit)
+            }
+        }
+    }
+}
+
+/**
  * POSIX `forkpty()`-backed [PtyProcess] using native C interop for fork/exec safety
- * and non-blocking PTY master I/O.
+ * and non-blocking PTY master I/O multiplexed over [PosixPtyReactor].
  */
 @OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
 class PosixPtyProcess private constructor(
     override val pid: Int,
     initialMasterFd: Int,
-    initialWakeupReadFd: Int = -1,
-    initialWakeupWriteFd: Int = -1,
     private val writeTimeoutMs: Int = PtySpawnSpec.DEFAULT_WRITE_TIMEOUT_MS,
 ) : PtyProcess {
     private val writeMutex = Mutex()
-
-    @Volatile
-    private var masterFd: Int = initialMasterFd
-
-    private val wakeupReadFd = AtomicInt(initialWakeupReadFd)
-    private val wakeupWriteFd = AtomicInt(initialWakeupWriteFd)
-    private val readerInFlight = AtomicBoolean(false)
-
-    @Volatile
-    private var closed: Boolean = false
+    private val masterFd = AtomicInt(initialMasterFd)
+    private val closed = AtomicBoolean(false)
 
     @Volatile
     private var cachedExitCode: Int? = null
 
-    private fun closeWakeupWriteFdOnce() {
-        val wfd = wakeupWriteFd.exchange(-1)
-        if (wfd >= 0) {
-            orbit_pipe_wake(wfd)
-            orbit_pty_close(wfd)
+    private fun readNonBlockingInline(
+        fd: Int,
+        buffer: ByteArray,
+        offset: Int,
+        maxLength: Int,
+    ): Int =
+        buffer.usePinned { pinned ->
+            orbit_pty_read_nonblocking(fd, pinned.addressOf(offset), maxLength)
         }
-    }
-
-    private fun closeWakeupReadFdOnce() {
-        val rfd = wakeupReadFd.exchange(-1)
-        if (rfd >= 0) {
-            orbit_pty_close(rfd)
-        }
-    }
 
     override suspend fun readOutput(
         buffer: ByteArray,
         timeoutMs: Int,
     ): Int {
-        if (closed || buffer.isEmpty()) return -1
-        val fd = masterFd
+        if (closed.load() || buffer.isEmpty()) return -1
+        val fd = masterFd.load()
         if (fd < 0) return -1
-        readerInFlight.store(true)
-        return try {
-            withContext(Dispatchers.IO) {
-                if (closed) {
-                    -1
-                } else {
-                    val wfd = wakeupReadFd.load()
-                    buffer.usePinned { pinned ->
-                        orbit_pty_poll_read(fd, wfd, pinned.addressOf(0), buffer.size, timeoutMs)
-                    }
-                }
+
+        val immediate = readNonBlockingInline(fd, buffer, 0, buffer.size)
+        if (immediate != 0) return immediate
+        if (timeoutMs <= 0) return 0
+
+        val waiter = PosixPtyReactor.armWaiter(fd) { closed.load() || masterFd.load() != fd } ?: return -1
+        val signalled =
+            try {
+                withTimeoutOrNull(timeoutMs.toLong()) {
+                    waiter.await()
+                } != null
+            } finally {
+                PosixPtyReactor.cancelWaiter(fd, waiter)
             }
-        } finally {
-            readerInFlight.store(false)
-            if (closed) {
-                closeWakeupReadFdOnce()
-            }
-        }
+
+        if (closed.load()) return -1
+        val currentFd = masterFd.load()
+        if (currentFd != fd) return -1
+        if (!signalled) return 0
+
+        return readNonBlockingInline(currentFd, buffer, 0, buffer.size)
     }
 
     override suspend fun readAvailable(
@@ -111,27 +254,19 @@ class PosixPtyProcess private constructor(
         offset: Int,
         maxLength: Int,
     ): Int {
-        if (closed) return -1
+        if (closed.load()) return -1
         if (offset < 0 || maxLength <= 0 || offset + maxLength > buffer.size) return 0
-        val fd = masterFd
+        val fd = masterFd.load()
         if (fd < 0) return -1
-        return withContext(Dispatchers.IO) {
-            if (closed) {
-                -1
-            } else {
-                buffer.usePinned { pinned ->
-                    orbit_pty_read_nonblocking(fd, pinned.addressOf(offset), maxLength)
-                }
-            }
-        }
+        return readNonBlockingInline(fd, buffer, offset, maxLength)
     }
 
     override suspend fun writeInput(data: ByteArray): Boolean {
-        if (closed) return false
+        if (closed.load()) return false
         if (data.isEmpty()) return true
         return writeMutex.withLock {
-            if (closed) return@withLock false
-            val fd = masterFd
+            if (closed.load()) return@withLock false
+            val fd = masterFd.load()
             if (fd < 0) return@withLock false
             withContext(Dispatchers.IO) {
                 data.usePinned { pinned ->
@@ -147,8 +282,8 @@ class PosixPtyProcess private constructor(
         xpixel: Int,
         ypixel: Int,
     ): Boolean {
-        val fd = masterFd
-        if (closed || fd < 0) return false
+        val fd = masterFd.load()
+        if (closed.load() || fd < 0) return false
         return orbit_pty_resize(fd, cols, rows, xpixel, ypixel) == 0
     }
 
@@ -167,7 +302,7 @@ class PosixPtyProcess private constructor(
     }
 
     override fun readCurrentWorkingDirectory(): String? {
-        if (closed || cachedExitCode != null) return null
+        if (closed.load() || cachedExitCode != null) return null
         val buf = ByteArray(4096)
         val len =
             buf.usePinned { pinned ->
@@ -196,16 +331,11 @@ class PosixPtyProcess private constructor(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        closeWakeupWriteFdOnce()
-        val fd = masterFd
-        masterFd = -1
+        if (!closed.compareAndSet(false, true)) return
+        val fd = masterFd.exchange(-1)
         if (fd >= 0) {
+            PosixPtyReactor.unregisterAndComplete(fd)
             orbit_pty_close(fd)
-        }
-        if (!readerInFlight.load()) {
-            closeWakeupReadFdOnce()
         }
         pollExitCode()
     }
@@ -227,11 +357,6 @@ class PosixPtyProcess private constructor(
                 }
                 envp[envItems.size] = null
 
-                val pipeFds = allocArray<IntVar>(2)
-                val hasPipe = orbit_pipe_create(pipeFds) == 0
-                val wakeupRfd = if (hasPipe) pipeFds[0] else -1
-                val wakeupWfd = if (hasPipe) pipeFds[1] else -1
-
                 val masterFdVar = alloc<IntVar>()
                 masterFdVar.value = -1
 
@@ -252,19 +377,11 @@ class PosixPtyProcess private constructor(
                     if (fd >= 0) {
                         orbit_pty_close(fd)
                     }
-                    if (wakeupRfd >= 0) {
-                        orbit_pty_close(wakeupRfd)
-                    }
-                    if (wakeupWfd >= 0) {
-                        orbit_pty_close(wakeupWfd)
-                    }
                     throw IllegalStateException("Failed to forkpty for '${spec.executable}'")
                 }
                 PosixPtyProcess(
                     pid = childPid,
                     initialMasterFd = fd,
-                    initialWakeupReadFd = wakeupRfd,
-                    initialWakeupWriteFd = wakeupWfd,
                     writeTimeoutMs = spec.writeTimeoutMs,
                 )
             }

@@ -19,6 +19,14 @@ The Orbit Android Companion App enables seamless remote management of your activ
 
 ## Building & Installing the APK
 
+### Download Pre-Built APK
+
+Download the signed, R8-minified `orbit-android-v<version>.apk` from [GitHub Releases](https://github.com/JohNan/orbit/releases) and verify its checksum against `SHA256SUMS.txt` before installing on Android 10+ (`minSdk 29`).
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
 ### Prerequisites
 - JDK 21 (configured via `mise`)
 - Android SDK Platform 36 and Build-Tools 35
