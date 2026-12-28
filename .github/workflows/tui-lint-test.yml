@@ -22,24 +22,17 @@ jobs:
 
       - name: Checkout JohNan/kmp-terminal-emulator
         id: checkout-kmp
+        if: github.head_ref != ''
         uses: actions/checkout@v7
         with:
           repository: JohNan/kmp-terminal-emulator
           path: kmp-terminal-emulator
           token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.head_ref }}
         continue-on-error: true
 
-      - name: Fallback to main branch for kmp-terminal-emulator if branch checkout failed
-        if: steps.checkout-kmp.outcome == 'failure'
-        uses: actions/checkout@v7
-        with:
-          repository: JohNan/kmp-terminal-emulator
-          path: kmp-terminal-emulator
-          token: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-          ref: main
-
       - name: Setup sibling symlink for composite Gradle builds
+        if: steps.checkout-kmp.outcome == 'success'
         run: |
           mkdir -p "$GITHUB_WORKSPACE/.."
           ln -sfn "$GITHUB_WORKSPACE/kmp-terminal-emulator" "$GITHUB_WORKSPACE/../kmp-terminal-emulator"
@@ -51,4 +44,4 @@ jobs:
         run: |
           cd tui-app
           mise install
-          mise exec -- ./gradlew ktlintCheck jvmTest compileKotlinLinuxX64 --no-daemon
+          mise exec -- ./gradlew ktlintCheck jvmTest compileKotlinLinuxX64 -PuseLocalTerminal=${{ steps.checkout-kmp.outcome == 'success' }} --no-daemon
