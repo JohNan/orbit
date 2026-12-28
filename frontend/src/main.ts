@@ -24,6 +24,11 @@ import {
   fitVisibleTab
 } from './viewportResize.ts';
 import { getTerminalExitTarget, isTerminalEscapeKey } from './terminalFocus.ts';
+import {
+  parseWorkspaceFromSearch,
+  resolveInitialWorkspaces,
+  stripWorkspaceQueryParam
+} from './deepLink.ts';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
@@ -1904,22 +1909,23 @@ async function initWorkspaces() {
     }
   }
 
-  // Absolute fallback
-  if (workspaceIds.length === 0) {
-    workspaceIds = ['default'];
-  }
+  const deepLinkWorkspaceId = parseWorkspaceFromSearch(window.location.search);
+  const { workspaceIds: finalWorkspaceIds, activeWorkspaceId: activeIdToSwitch } =
+    resolveInitialWorkspaces({
+      discoveredWorkspaces: workspaceIds,
+      savedActiveId: localStorage.getItem('agy_active_workspace'),
+      deepLinkWorkspaceId
+    });
 
-  // Create tabs for each workspace
-  workspaceIds.forEach((id) => {
+  finalWorkspaceIds.forEach((id) => {
     createTab(id);
   });
 
-  // Restore active tab
-  const savedActiveId = localStorage.getItem('agy_active_workspace');
-  const activeIdToSwitch =
-    savedActiveId && workspaceIds.includes(savedActiveId) ? savedActiveId : workspaceIds[0];
+  switchTab(activeIdToSwitch, { focusTerminal: Boolean(deepLinkWorkspaceId) });
 
-  switchTab(activeIdToSwitch, { focusTerminal: false });
+  if (deepLinkWorkspaceId) {
+    window.history.replaceState(null, '', stripWorkspaceQueryParam(window.location.href));
+  }
 
   // Periodically refresh agent auth status and re-render tab bar
   setInterval(async () => {

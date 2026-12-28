@@ -12,6 +12,7 @@ import com.johnan.orbit.notification.BackgroundMonitorSummary
 import com.johnan.orbit.notification.NoOpBackgroundMonitorController
 import com.johnan.orbit.notification.SessionNotificationManager
 import com.johnan.orbit.ui.AgentState
+import com.johnan.orbit.ui.OrbitDeepLinkParser
 import com.johnan.terminal.core.ArrowDirection
 import com.johnan.terminal.core.AttentionEvent
 import com.johnan.terminal.core.ConnectionHealth
@@ -137,6 +138,9 @@ class TerminalViewModel(
     // Currently focused / active workspace ID
     private val _activeWorkspaceId = MutableStateFlow<String?>(null)
     val activeWorkspaceId: StateFlow<String?> = _activeWorkspaceId.asStateFlow()
+
+    private var isInitialized = false
+    private var pendingWorkspaceId: String? = null
 
     // Measured character cell pixel dimensions for CSI 14 t / 16 t and Kitty Graphics placement sizing
     private var cellWidthPx: Int = 8
@@ -273,14 +277,23 @@ class TerminalViewModel(
                     .takeIf { it.isNotEmpty() }
                     ?: listOf("default")
             val savedActive = initialSettings.activeWorkspace?.trim()?.takeIf { it.isNotEmpty() }
-            val resolvedActiveId =
-                if (savedActive != null && openWorkspaces.contains(savedActive)) {
-                    savedActive
+            val pending = pendingWorkspaceId
+            pendingWorkspaceId = null
+            val finalOpenWorkspaces =
+                if (pending != null && !openWorkspaces.contains(pending)) {
+                    openWorkspaces + pending
                 } else {
-                    openWorkspaces.firstOrNull()
+                    openWorkspaces
                 }
+            val resolvedActiveId =
+                pending
+                    ?: if (savedActive != null && finalOpenWorkspaces.contains(savedActive)) {
+                        savedActive
+                    } else {
+                        finalOpenWorkspaces.firstOrNull()
+                    }
 
-            openWorkspaces.forEach { wsId ->
+            finalOpenWorkspaces.forEach { wsId ->
                 openWorkspaceInternal(
                     workspaceId = wsId,
                     initialSettings = initialSettings,
@@ -291,6 +304,14 @@ class TerminalViewModel(
             _activeWorkspaceId.value = resolvedActiveId
             resolvedActiveId?.let { activeId ->
                 _workspaces.value[activeId]?.emulator?.reportFocusChanged(true)
+            }
+            isInitialized = true
+            if (pending != null && (!openWorkspaces.contains(pending) || savedActive != pending)) {
+                saveState()
+            }
+            pendingWorkspaceId?.let { nextPending ->
+                pendingWorkspaceId = null
+                openOrFocusWorkspace(nextPending)
             }
 
             refreshAvailableWorkspaces(initialSettings)
@@ -651,6 +672,24 @@ class TerminalViewModel(
         client.connect()
 
         _workspaces.value = _workspaces.value + (cleanId to session)
+    }
+
+    /**
+     * Opens [workspaceId] if it is not yet open, or focuses it if it already exists.
+     * Defers execution until initial workspace restoration completes on cold start.
+     */
+    fun openOrFocusWorkspace(workspaceId: String) {
+        val cleanId = OrbitDeepLinkParser.sanitizeWorkspaceId(workspaceId) ?: return
+        if (!isInitialized) {
+            pendingWorkspaceId = cleanId
+            return
+        }
+        if (_workspaces.value.containsKey(cleanId)) {
+            switchWorkspace(cleanId)
+        } else {
+            openWorkspace(cleanId)
+            refreshAvailableWorkspaces()
+        }
     }
 
     /**
