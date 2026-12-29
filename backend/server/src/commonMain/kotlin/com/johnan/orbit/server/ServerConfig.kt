@@ -33,6 +33,8 @@ data class ServerConfig(
     val maxImageMemoryBytes: Int = DEFAULT_MAX_IMAGE_MEMORY_BYTES,
     val wsCompressionEnabled: Boolean = DEFAULT_WS_COMPRESSION_ENABLED,
     val deltaRingBufferBytes: Int = DEFAULT_DELTA_RING_BUFFER_BYTES,
+    val maxSessions: Int = DEFAULT_MAX_SESSIONS,
+    val sessionIdleTimeoutMs: Long = DEFAULT_SESSION_IDLE_TIMEOUT_MS,
     val addDirs: List<String>? = null,
     val podmanIsolation: PodmanIsolationMode = PodmanIsolationMode.AUTO,
 ) {
@@ -49,6 +51,7 @@ data class ServerConfig(
             "maxWsFrameBytes=$maxWsFrameBytes, authToken=${authToken?.let { "<redacted>" }}, " +
             "corsOrigin=$corsOrigin, maxScrollback=$maxScrollback, maxImageMemoryBytes=$maxImageMemoryBytes, " +
             "wsCompressionEnabled=$wsCompressionEnabled, deltaRingBufferBytes=$deltaRingBufferBytes, " +
+            "maxSessions=$maxSessions, sessionIdleTimeoutMs=$sessionIdleTimeoutMs, " +
             "addDirs=${effectiveAddDirs()}, podmanIsolation=$podmanIsolation)"
 
     companion object {
@@ -68,6 +71,13 @@ data class ServerConfig(
         const val MIN_DELTA_BUFFER_KB: Int = 0
         const val MAX_DELTA_BUFFER_KB: Int = 4096
         const val DEFAULT_DELTA_RING_BUFFER_BYTES: Int = DEFAULT_DELTA_BUFFER_KB * 1024
+        const val DEFAULT_MAX_SESSIONS: Int = 8
+        const val MIN_MAX_SESSIONS: Int = 0
+        const val MAX_SESSIONS_LIMIT: Int = 100
+        const val DEFAULT_SESSION_IDLE_TIMEOUT_MIN: Int = 60
+        const val MIN_SESSION_IDLE_TIMEOUT_MIN: Int = 0
+        const val MAX_SESSION_IDLE_TIMEOUT_MIN: Int = 10_080
+        const val DEFAULT_SESSION_IDLE_TIMEOUT_MS: Long = DEFAULT_SESSION_IDLE_TIMEOUT_MIN * 60_000L
 
         fun fromEnv(env: (String) -> String? = ::getEnv): ServerConfig {
             val port =
@@ -127,6 +137,19 @@ data class ServerConfig(
                     ?.takeIf { it in MIN_DELTA_BUFFER_KB..MAX_DELTA_BUFFER_KB }
                     ?: DEFAULT_DELTA_BUFFER_KB
             val deltaRingBufferBytes = deltaBufferKb * 1024
+            val maxSessions =
+                env("ORBIT_MAX_SESSIONS")
+                    ?.trim()
+                    ?.toIntOrNull()
+                    ?.takeIf { it in MIN_MAX_SESSIONS..MAX_SESSIONS_LIMIT }
+                    ?: DEFAULT_MAX_SESSIONS
+            val sessionIdleTimeoutMin =
+                env("ORBIT_SESSION_IDLE_TIMEOUT_MIN")
+                    ?.trim()
+                    ?.toIntOrNull()
+                    ?.takeIf { it in MIN_SESSION_IDLE_TIMEOUT_MIN..MAX_SESSION_IDLE_TIMEOUT_MIN }
+                    ?: DEFAULT_SESSION_IDLE_TIMEOUT_MIN
+            val sessionIdleTimeoutMs = sessionIdleTimeoutMin * 60_000L
             val rawAddDirs = env("ORBIT_ADD_DIRS")
             val addDirs =
                 rawAddDirs?.let { raw ->
@@ -162,6 +185,8 @@ data class ServerConfig(
                 maxImageMemoryBytes = maxImageMemoryBytes,
                 wsCompressionEnabled = wsCompressionEnabled,
                 deltaRingBufferBytes = deltaRingBufferBytes,
+                maxSessions = maxSessions,
+                sessionIdleTimeoutMs = sessionIdleTimeoutMs,
                 addDirs = addDirs,
                 podmanIsolation = podmanIsolation,
             )

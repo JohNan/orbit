@@ -14,7 +14,7 @@ fun main() {
     val config = ServerConfig.fromEnv()
     val resolver = WorkspaceResolver(config, onLog = ::println)
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    val registry = SessionRegistry(config, resolver, scope)
+    val registry = SessionRegistry(config, resolver, scope, onLog = ::println)
     val server = OrbitHttpServer(config, resolver, registry)
     val shutdownSignal = CompletableDeferred<Unit>()
 
@@ -30,6 +30,7 @@ fun main() {
 
     runBlocking {
         server.start(wait = false)
+        registry.startReaper()
         println(
             "Orbit server listening on ${config.host}:${config.port} " +
                 "(compatApiPort=${config.compatApiPort})",

@@ -17,11 +17,20 @@ COPY backend/ .
 
 RUN --mount=type=cache,id=orbit-backend-gradle,target=/root/.gradle,sharing=locked \
     --mount=type=cache,id=orbit-backend-konan,target=/root/.konan,sharing=locked \
+    --mount=type=secret,id=gh_packages_token,required=false \
     --mount=type=secret,id=github_token,required=false \
-    if [ -s /run/secrets/github_token ]; then \
-        export GITHUB_TOKEN="$(tr -d '\r\n' < /run/secrets/github_token)"; \
-        export GITHUB_ACTOR="${GITHUB_ACTOR:-token}"; \
-    fi \
+    --mount=type=secret,id=gh_token_personal,required=false \
+    for secret_file in /run/secrets/gh_packages_token /run/secrets/github_token /run/secrets/gh_token_personal; do \
+        if [ -s "$secret_file" ]; then \
+            TOKEN="$(tr -d '\r\n' < "$secret_file")"; \
+            if [ -n "$TOKEN" ]; then \
+                export GH_PACKAGES_TOKEN="$TOKEN"; \
+                export GITHUB_TOKEN="$TOKEN"; \
+                export GITHUB_ACTOR="${GITHUB_ACTOR:-token}"; \
+                break; \
+            fi; \
+        fi; \
+    done \
     && chmod +x ./gradlew \
     && ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && if [ "$ARCH" = "arm64" ]; then \

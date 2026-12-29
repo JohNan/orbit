@@ -5,8 +5,13 @@ services:
       args:
         ORBIT_ADDONS: ${ORBIT_ADDONS:-}
         ORBIT_SKILLS: ${ORBIT_SKILLS:-}
+      secrets:
+        - gh_packages_token
+        - github_token
+        - gh_token_personal
     mem_limit: ${BACKEND_MEM_LIMIT:-12g}
-    memswap_limit: ${BACKEND_MEMSWAP_LIMIT:-16g}
+    memswap_limit: ${BACKEND_MEMSWAP_LIMIT:-13g}
+    restart: unless-stopped
     ports:
       - "${BACKEND_PORT:-7681}:7681"
       - "${API_PORT:-7682}:7682"
@@ -31,10 +36,13 @@ services:
       - ORBIT_MAX_IMAGE_MB=${ORBIT_MAX_IMAGE_MB:-16}
       - ORBIT_WS_COMPRESSION=${ORBIT_WS_COMPRESSION:-true}
       - ORBIT_DELTA_BUFFER_KB=${ORBIT_DELTA_BUFFER_KB:-256}
+      - ORBIT_MAX_SESSIONS=${ORBIT_MAX_SESSIONS:-8}
+      - ORBIT_SESSION_IDLE_TIMEOUT_MIN=${ORBIT_SESSION_IDLE_TIMEOUT_MIN:-60}
     working_dir: /workspace
 
   frontend:
     build: ./frontend
+    restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-5173}:80"
     environment:
@@ -42,3 +50,11 @@ services:
       - BACKEND_PORT=7681
     depends_on:
       - backend
+
+secrets:
+  gh_packages_token:
+    environment: GH_PACKAGES_TOKEN
+  github_token:
+    environment: GITHUB_TOKEN
+  gh_token_personal:
+    environment: GH_TOKEN_PERSONAL

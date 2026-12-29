@@ -37,6 +37,8 @@ This page details all available environment variables, configuration parameters,
 | `ORBIT_MAX_IMAGE_MB` | `number` | `16` | Maximum memory budget in MiB for cached Kitty Graphics Protocol images per workspace (`0`–`512`). |
 | `ORBIT_WS_COMPRESSION` | `boolean` | `true` | Enables WebSocket permessage-deflate compression (`true`/`false`). |
 | `ORBIT_DELTA_BUFFER_KB` | `number` | `256` | Size in KiB of the per-workspace delta ring buffer for reconnect hydration (`0`–`4096`). |
+| `ORBIT_MAX_SESSIONS` | `number` | `8` | Maximum concurrent workspace sessions before evicting the least-recently-used detached, non-busy session (`0` disables cap, `0`–`100`). |
+| `ORBIT_SESSION_IDLE_TIMEOUT_MIN` | `number` | `60` | Minutes before a detached, non-busy session is automatically reaped (`0` disables idle reaping, `0`–`10080`). |
 
 ### Web UI Frontend (`frontend`)
 
@@ -77,6 +79,8 @@ services:
       - ORBIT_MAX_IMAGE_MB=${ORBIT_MAX_IMAGE_MB:-16}
       - ORBIT_WS_COMPRESSION=${ORBIT_WS_COMPRESSION:-true}
       - ORBIT_DELTA_BUFFER_KB=${ORBIT_DELTA_BUFFER_KB:-256}
+      - ORBIT_MAX_SESSIONS=${ORBIT_MAX_SESSIONS:-8}
+      - ORBIT_SESSION_IDLE_TIMEOUT_MIN=${ORBIT_SESSION_IDLE_TIMEOUT_MIN:-60}
     volumes:
       - ${WORKSPACE_DIR:-~/projects}:/workspace
       - ~/.gemini:/home/ubuntu/.gemini
