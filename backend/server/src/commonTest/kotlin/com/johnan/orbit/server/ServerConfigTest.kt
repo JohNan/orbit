@@ -21,6 +21,10 @@ class ServerConfigTest {
         assertTrue(config.wsCompressionEnabled)
         assertEquals(ServerConfig.DEFAULT_DELTA_RING_BUFFER_BYTES, config.deltaRingBufferBytes)
         assertEquals(256 * 1024, config.deltaRingBufferBytes)
+        assertEquals(ServerConfig.DEFAULT_MAX_SESSIONS, config.maxSessions)
+        assertEquals(8, config.maxSessions)
+        assertEquals(ServerConfig.DEFAULT_SESSION_IDLE_TIMEOUT_MS, config.sessionIdleTimeoutMs)
+        assertEquals(3_600_000L, config.sessionIdleTimeoutMs)
     }
 
     @Test
@@ -34,6 +38,8 @@ class ServerConfigTest {
                 "ORBIT_MAX_WS_FRAME_BYTES" to "2097152",
                 "ORBIT_WS_COMPRESSION" to " false ",
                 "ORBIT_DELTA_BUFFER_KB" to "512",
+                "ORBIT_MAX_SESSIONS" to " 12 ",
+                "ORBIT_SESSION_IDLE_TIMEOUT_MIN" to " 45 ",
             )
 
         val config = ServerConfig.fromEnv { key -> envMap[key] }
@@ -45,6 +51,8 @@ class ServerConfigTest {
         assertEquals(2_097_152L, config.maxWsFrameBytes)
         assertFalse(config.wsCompressionEnabled)
         assertEquals(512 * 1024, config.deltaRingBufferBytes)
+        assertEquals(12, config.maxSessions)
+        assertEquals(45 * 60_000L, config.sessionIdleTimeoutMs)
 
         assertFalse(ServerConfig.fromEnv { if (it == "ORBIT_WS_COMPRESSION") "0" else null }.wsCompressionEnabled)
         assertTrue(ServerConfig.fromEnv { if (it == "ORBIT_WS_COMPRESSION") "1" else null }.wsCompressionEnabled)
@@ -60,6 +68,8 @@ class ServerConfigTest {
                 "ORBIT_MAX_SCROLLBACK" to "0",
                 "ORBIT_MAX_IMAGE_MB" to "0",
                 "ORBIT_DELTA_BUFFER_KB" to "0",
+                "ORBIT_MAX_SESSIONS" to "0",
+                "ORBIT_SESSION_IDLE_TIMEOUT_MIN" to "0",
             )
         val zeroConfig = ServerConfig.fromEnv { key -> zeroBounds[key] }
         assertNull(zeroConfig.authToken)
@@ -67,17 +77,23 @@ class ServerConfigTest {
         assertEquals(0, zeroConfig.maxScrollback)
         assertEquals(0, zeroConfig.maxImageMemoryBytes)
         assertEquals(0, zeroConfig.deltaRingBufferBytes)
+        assertEquals(0, zeroConfig.maxSessions)
+        assertEquals(0L, zeroConfig.sessionIdleTimeoutMs)
 
         val maxBounds =
             mapOf(
                 "ORBIT_MAX_SCROLLBACK" to ServerConfig.MAX_SCROLLBACK.toString(),
                 "ORBIT_MAX_IMAGE_MB" to ServerConfig.MAX_IMAGE_MB.toString(),
                 "ORBIT_DELTA_BUFFER_KB" to ServerConfig.MAX_DELTA_BUFFER_KB.toString(),
+                "ORBIT_MAX_SESSIONS" to ServerConfig.MAX_SESSIONS_LIMIT.toString(),
+                "ORBIT_SESSION_IDLE_TIMEOUT_MIN" to ServerConfig.MAX_SESSION_IDLE_TIMEOUT_MIN.toString(),
             )
         val maxConfig = ServerConfig.fromEnv { key -> maxBounds[key] }
         assertEquals(ServerConfig.MAX_SCROLLBACK, maxConfig.maxScrollback)
         assertEquals(ServerConfig.MAX_IMAGE_MB * 1024 * 1024, maxConfig.maxImageMemoryBytes)
         assertEquals(ServerConfig.MAX_DELTA_BUFFER_KB * 1024, maxConfig.deltaRingBufferBytes)
+        assertEquals(ServerConfig.MAX_SESSIONS_LIMIT, maxConfig.maxSessions)
+        assertEquals(ServerConfig.MAX_SESSION_IDLE_TIMEOUT_MIN * 60_000L, maxConfig.sessionIdleTimeoutMs)
 
         val invalidValues =
             mapOf(
@@ -85,12 +101,16 @@ class ServerConfigTest {
                 "ORBIT_MAX_IMAGE_MB" to "-5",
                 "ORBIT_DELTA_BUFFER_KB" to "-1",
                 "ORBIT_WS_COMPRESSION" to "maybe",
+                "ORBIT_MAX_SESSIONS" to "-1",
+                "ORBIT_SESSION_IDLE_TIMEOUT_MIN" to "-10",
             )
         val invalidNegative = ServerConfig.fromEnv { key -> invalidValues[key] }
         assertEquals(ServerConfig.DEFAULT_MAX_SCROLLBACK, invalidNegative.maxScrollback)
         assertEquals(ServerConfig.DEFAULT_MAX_IMAGE_MEMORY_BYTES, invalidNegative.maxImageMemoryBytes)
         assertEquals(ServerConfig.DEFAULT_DELTA_RING_BUFFER_BYTES, invalidNegative.deltaRingBufferBytes)
         assertEquals(ServerConfig.DEFAULT_WS_COMPRESSION_ENABLED, invalidNegative.wsCompressionEnabled)
+        assertEquals(ServerConfig.DEFAULT_MAX_SESSIONS, invalidNegative.maxSessions)
+        assertEquals(ServerConfig.DEFAULT_SESSION_IDLE_TIMEOUT_MS, invalidNegative.sessionIdleTimeoutMs)
 
         val oversizedValues =
             mapOf(
@@ -98,23 +118,31 @@ class ServerConfigTest {
                 "ORBIT_MAX_IMAGE_MB" to (ServerConfig.MAX_IMAGE_MB + 1).toString(),
                 "ORBIT_MAX_WS_FRAME_BYTES" to "1024",
                 "ORBIT_DELTA_BUFFER_KB" to (ServerConfig.MAX_DELTA_BUFFER_KB + 1).toString(),
+                "ORBIT_MAX_SESSIONS" to (ServerConfig.MAX_SESSIONS_LIMIT + 1).toString(),
+                "ORBIT_SESSION_IDLE_TIMEOUT_MIN" to (ServerConfig.MAX_SESSION_IDLE_TIMEOUT_MIN + 1).toString(),
             )
         val oversizedConfig = ServerConfig.fromEnv { key -> oversizedValues[key] }
         assertEquals(ServerConfig.DEFAULT_MAX_SCROLLBACK, oversizedConfig.maxScrollback)
         assertEquals(ServerConfig.DEFAULT_MAX_IMAGE_MEMORY_BYTES, oversizedConfig.maxImageMemoryBytes)
         assertEquals(ServerConfig.DEFAULT_MAX_WS_FRAME_BYTES, oversizedConfig.maxWsFrameBytes)
         assertEquals(ServerConfig.DEFAULT_DELTA_RING_BUFFER_BYTES, oversizedConfig.deltaRingBufferBytes)
+        assertEquals(ServerConfig.DEFAULT_MAX_SESSIONS, oversizedConfig.maxSessions)
+        assertEquals(ServerConfig.DEFAULT_SESSION_IDLE_TIMEOUT_MS, oversizedConfig.sessionIdleTimeoutMs)
 
         val nonNumericValues =
             mapOf(
                 "ORBIT_MAX_SCROLLBACK" to "abc",
                 "ORBIT_MAX_IMAGE_MB" to "999999999999",
                 "ORBIT_DELTA_BUFFER_KB" to "not-a-number",
+                "ORBIT_MAX_SESSIONS" to "lots",
+                "ORBIT_SESSION_IDLE_TIMEOUT_MIN" to "never",
             )
         val nonNumericConfig = ServerConfig.fromEnv { key -> nonNumericValues[key] }
         assertEquals(ServerConfig.DEFAULT_MAX_SCROLLBACK, nonNumericConfig.maxScrollback)
         assertEquals(ServerConfig.DEFAULT_MAX_IMAGE_MEMORY_BYTES, nonNumericConfig.maxImageMemoryBytes)
         assertEquals(ServerConfig.DEFAULT_DELTA_RING_BUFFER_BYTES, nonNumericConfig.deltaRingBufferBytes)
+        assertEquals(ServerConfig.DEFAULT_MAX_SESSIONS, nonNumericConfig.maxSessions)
+        assertEquals(ServerConfig.DEFAULT_SESSION_IDLE_TIMEOUT_MS, nonNumericConfig.sessionIdleTimeoutMs)
     }
 
     @Test
@@ -135,5 +163,7 @@ class ServerConfigTest {
         assertTrue(rendered.contains("<redacted>"))
         assertTrue(rendered.contains("wsCompressionEnabled=true"))
         assertTrue(rendered.contains("deltaRingBufferBytes=262144"))
+        assertTrue(rendered.contains("maxSessions=8"))
+        assertTrue(rendered.contains("sessionIdleTimeoutMs=3600000"))
     }
 }

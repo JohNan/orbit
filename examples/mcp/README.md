@@ -14,16 +14,41 @@ If an MCP server launches a local CLI inside the container, enable the correspon
 
 ### Example: Firebase MCP (`firebase.json`)
 
+> **Recommended:** Scope `firebase mcp` to Firebase repositories using a workspace plugin rather than adding it globally to `~/.gemini/config/mcp_config.json`. Global stdio MCP servers spawn a separate Node process for every `agy` session, and when launched from a parent directory like `~` or `/workspace`, `firebase mcp` auto-detection walks all nested repositories (consuming gigabytes of RAM and high CPU).
+
 1. Enable the `firebase` addon (either via `./scripts/orbit-init.sh` or in `.env`):
    ```ini
    ORBIT_ADDONS=firebase
    ```
    Enabling `firebase` automatically resolves its `node` dependency and pre-installs `firebase-tools` globally.
-2. Merge the `firebase` block from [`firebase.json`](firebase.json) into `~/.gemini/config/mcp_config.json` on your host (which is mounted into `/home/ubuntu/.gemini` inside the container).
-3. Rebuild the backend container if you changed `ORBIT_ADDONS`:
+2. Create a reusable plugin under `~/.gemini/config/optional-plugins/firebase-mcp/` on your host (mounted into `/home/ubuntu/.gemini` inside the container):
+   - `plugin.json`:
+     ```json
+     {
+       "name": "firebase-mcp",
+       "displayName": "Firebase MCP",
+       "description": "Workspace-scoped Firebase CLI MCP server (loaded only in Firebase projects)."
+     }
+     ```
+   - `mcp_config.json`: copy [`firebase.json`](firebase.json) (scoping per-repo keeps auto-detection for Crashlytics/App Testing/Firestore confined to each project).
+3. Enable the plugin only in repositories that use Firebase by adding `.agents/plugins.json` at the repo root:
+   ```json
+   {
+     "entries": [
+       {
+         "path": "~/.gemini/config/optional-plugins",
+         "include_only": ["firebase-mcp"]
+       }
+     ]
+   }
+   ```
+   *(If you prefer not to commit it, list `.agents/plugins.json` in `.git/info/exclude`.)*
+4. Rebuild the backend container if you changed `ORBIT_ADDONS`:
    ```bash
    docker compose up -d --build
    ```
+
+*(Alternatively, merge [`firebase.json`](firebase.json) into `~/.gemini/config/mcp_config.json` only if you want `firebase mcp` running in every session.)*
 
 ### Example: Remote HTTP / SSE MCP (`remote-http.json`)
 

@@ -35,7 +35,16 @@ fun main() {
             },
         )
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    val registry = SessionRegistry(config, resolver, scope)
+    val registry =
+        SessionRegistry(
+            config = config,
+            resolver = resolver,
+            scope = scope,
+            onLog = { line ->
+                println(line)
+                fflush(null)
+            },
+        )
     val server =
         OrbitHttpServer(
             config = config,
@@ -47,6 +56,7 @@ fun main() {
 
     runBlocking {
         server.start(wait = false)
+        registry.startReaper()
         orbit_install_shutdown_signals()
         println(
             "Orbit server listening on ${config.host}:${config.port} " +

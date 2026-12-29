@@ -164,6 +164,12 @@ class WorkspaceSession(
     private var lastActivityEpochMs: Long = nowMs()
 
     @Volatile
+    private var lastClientDetachEpochMs: Long = nowMs()
+
+    @Volatile
+    private var lastAgentState: AgentState? = null
+
+    @Volatile
     private var attachedClientCount: Int = 0
 
     private var lastBellCount: Long = 0L
@@ -181,6 +187,10 @@ class WorkspaceSession(
     fun isRunning(): Boolean = running
 
     fun connectedClientCount(): Int = attachedClientCount
+
+    fun idleSinceEpochMs(): Long = maxOf(lastActivityEpochMs, lastClientDetachEpochMs)
+
+    fun isAgentBusy(): Boolean = running && (lastAgentState?.isActive == true)
 
     internal fun currentSessionEpoch(): String = sessionEpoch
 
@@ -215,6 +225,7 @@ class WorkspaceSession(
                     kittyUploadCache.clear()
                     lastBellCount = emulator.bellCount
                     lastTitle = null
+                    lastAgentState = null
                     unreadAttention = false
                     lastExitCode = null
                     lastActivityEpochMs = nowMs()
@@ -304,6 +315,9 @@ class WorkspaceSession(
         emulatorMutex.withLock {
             clients.remove(handle.id)
             attachedClientCount = clients.size
+            if (clients.isEmpty()) {
+                lastClientDetachEpochMs = nowMs()
+            }
             handle.outbound.close()
             if (resizeOwnerClientId == handle.id) {
                 val nextOwner =
@@ -519,6 +533,7 @@ class WorkspaceSession(
     private suspend fun stopLoopsLocked(keepClientsOpen: Boolean) {
         stopRequested = true
         running = false
+        lastAgentState = null
         val reader = readerJob
         readerJob = null
         startupReady?.complete(Unit)
@@ -547,6 +562,7 @@ class WorkspaceSession(
         try {
             if (!scope.isActive || stopRequested) {
                 running = false
+                lastAgentState = null
                 return
             }
             val (cols, rows) = emulatorMutex.withLock { currentCols to currentRows }
@@ -561,11 +577,13 @@ class WorkspaceSession(
                     spawnSpecFactory(targetDir, spawnEnv, cols, rows, useContinue, projectId)
                 } catch (e: CancellationException) {
                     running = false
+                    lastAgentState = null
                     throw e
                 } catch (e: Throwable) {
                     val errMsg = "\r\n[Failed to prepare workspace project: ${e.message}]\r\n"
                     emitInternalOutput(errMsg.encodeToByteArray())
                     running = false
+                    lastAgentState = null
                     lastExitCode = 127
                     return
                 }
@@ -574,11 +592,13 @@ class WorkspaceSession(
                     ptySpawner(spec)
                 } catch (e: CancellationException) {
                     running = false
+                    lastAgentState = null
                     throw e
                 } catch (e: Throwable) {
                     val errMsg = "\r\n[Failed to spawn PTY (${spec.executable}): ${e.message}]\r\n"
                     emitInternalOutput(errMsg.encodeToByteArray())
                     running = false
+                    lastAgentState = null
                     lastExitCode = 127
                     return
                 }
@@ -619,6 +639,7 @@ class WorkspaceSession(
             }
         } catch (e: CancellationException) {
             running = false
+            lastAgentState = null
             process.terminate()
             process.close()
             currentProcess = null
@@ -636,11 +657,13 @@ class WorkspaceSession(
 
         if (stopRequested) {
             running = false
+            lastAgentState = null
             lastExitCode = exitCode
             return
         }
 
         running = false
+        lastAgentState = null
         lastExitCode = exitCode
         val exitNotice = "\r\n[Session exited with code ${exitCode ?: -1}]\r\n"
         emitInternalOutput(exitNotice.encodeToByteArray())
@@ -663,6 +686,7 @@ class WorkspaceSession(
             val newTitle = emulator.windowTitle.value
             if (newTitle != null && newTitle != lastTitle) {
                 lastTitle = newTitle
+                lastAgentState = AgentStateParser.fromWindowTitle(newTitle)
                 broadcastTitleLocked(newTitle)
             }
         }
