@@ -222,6 +222,17 @@ class AgyViewModel(
         _uiState.update { it.copy(isSidebarOpen = false, selectionState = SelectionState.None) }
     }
 
+    fun openOrSelectWorkspace(id: String) {
+        terminalViewModel.openOrFocusWorkspace(id)
+        _uiState.update {
+            it.copy(
+                isSidebarOpen = false,
+                isAddWorkspaceOpen = false,
+                selectionState = SelectionState.None,
+            )
+        }
+    }
+
     fun openWorkspace(name: String) {
         terminalViewModel.openWorkspace(name)
         _uiState.update { it.copy(isAddWorkspaceOpen = false, selectionState = SelectionState.None) }

@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.johnan.orbit.notification.SessionNotificationManager
 import com.johnan.orbit.ui.theme.AgyTheme
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
@@ -35,9 +34,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val targetWorkspaceId = intent?.getStringExtra(SessionNotificationManager.EXTRA_WORKSPACE_ID)
-        if (!targetWorkspaceId.isNullOrBlank()) {
-            agyViewModel.selectWorkspace(targetWorkspaceId)
+        val targetWorkspaceId = OrbitDeepLinkParser.parseWorkspaceId(intent)
+        if (targetWorkspaceId != null) {
+            agyViewModel.openOrSelectWorkspace(targetWorkspaceId)
         }
     }
 }
