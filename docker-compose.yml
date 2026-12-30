@@ -29,6 +29,7 @@ services:
       - GH_TOKEN_PERSONAL=${GH_TOKEN_PERSONAL:-}
       - GH_TOKEN_ORG=${GH_TOKEN_ORG:-}
       - GH_ORG_NAME=${GH_ORG_NAME:-}
+      - GH_ORG_TOKENS=${GH_ORG_TOKENS:-}
       # Optional: Server auth, CORS allowlist & session memory bounds
       - ORBIT_AUTH_TOKEN=${ORBIT_AUTH_TOKEN:-}
       - ORBIT_CORS_ORIGIN=${ORBIT_CORS_ORIGIN:-*}

@@ -152,6 +152,11 @@ class ServerConfigTest {
                 authToken = "orbit-secret-token",
                 ghTokenOrg = "gho_org_secret",
                 ghTokenPersonal = "ghp_personal_secret",
+                ghOrgTokens =
+                    mapOf(
+                        "jn-apps" to "ghp_jn_apps_secret",
+                        "acme/web" to "ghp_acme_web_secret",
+                    ),
                 geminiApiKey = "gemini_api_secret",
             )
         val rendered = config.toString()
@@ -159,11 +164,62 @@ class ServerConfigTest {
         assertFalse(rendered.contains("orbit-secret-token"))
         assertFalse(rendered.contains("gho_org_secret"))
         assertFalse(rendered.contains("ghp_personal_secret"))
+        assertFalse(rendered.contains("ghp_jn_apps_secret"))
+        assertFalse(rendered.contains("ghp_acme_web_secret"))
         assertFalse(rendered.contains("gemini_api_secret"))
+        assertTrue(rendered.contains("ghOrgTokens={jn-apps=<redacted>, acme/web=<redacted>}"))
         assertTrue(rendered.contains("<redacted>"))
         assertTrue(rendered.contains("wsCompressionEnabled=true"))
         assertTrue(rendered.contains("deltaRingBufferBytes=262144"))
         assertTrue(rendered.contains("maxSessions=8"))
         assertTrue(rendered.contains("sessionIdleTimeoutMs=3600000"))
+    }
+
+    @Test
+    fun fromEnvParsesGhOrgTokensAndFormatsSummary() {
+        val parsed =
+            ServerConfig.fromEnv { key ->
+                when (key) {
+                    "GH_ORG_TOKENS" ->
+                        " , invalid-no-eq , =missing-key , blank-val= , " +
+                            "jn-apps= tok-1 , acme/repo = tok=with=eq , " +
+                            "JN-Apps = tok-updated , second-org=tok-2 "
+                    "GH_ORG_NAME" -> "LegacyOrg"
+                    "GH_TOKEN_ORG" -> "legacy-org-secret"
+                    "GH_TOKEN_PERSONAL" -> "personal-secret"
+                    else -> null
+                }
+            }
+
+        assertEquals(
+            mapOf(
+                "acme/repo" to "tok=with=eq",
+                "JN-Apps" to "tok-updated",
+                "second-org" to "tok-2",
+            ),
+            parsed.ghOrgTokens,
+        )
+
+        val summary = parsed.gitHubAuthSummary()
+        assertEquals(
+            "Orbit GitHub auth config: org=LegacyOrg, orgToken=configured, " +
+                "orgTokens=acme/repo,JN-Apps,second-org, personalToken=configured",
+            summary,
+        )
+        assertFalse(summary.contains("tok-updated"))
+        assertFalse(summary.contains("tok=with=eq"))
+        assertFalse(summary.contains("tok-2"))
+        assertFalse(summary.contains("legacy-org-secret"))
+        assertFalse(summary.contains("personal-secret"))
+
+        val single = ServerConfig.fromEnv { if (it == "GH_ORG_TOKENS") "jn-apps=only-tok" else null }
+        assertEquals(mapOf("jn-apps" to "only-tok"), single.ghOrgTokens)
+
+        val empty = ServerConfig.fromEnv { null }
+        assertEquals(emptyMap(), empty.ghOrgTokens)
+        assertEquals(
+            "Orbit GitHub auth config: org=<unset>, orgToken=unset, orgTokens=<unset>, personalToken=unset",
+            empty.gitHubAuthSummary(),
+        )
     }
 }

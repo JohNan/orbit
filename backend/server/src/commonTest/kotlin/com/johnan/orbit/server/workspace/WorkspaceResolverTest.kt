@@ -450,6 +450,7 @@ class WorkspaceResolverTest {
                         "GH_TOKEN_ORG" to "secret-org-token",
                         "GH_TOKEN_PERSONAL" to "secret-personal-token",
                         "GH_ORG_NAME" to "ExampleOrg",
+                        "GH_ORG_TOKENS" to "jn-apps=secret-jn-apps-token",
                         "GH_TOKEN" to "parent-gh-token",
                         "GITHUB_TOKEN" to "parent-github-token",
                         "ORBIT_PORT" to "7681",
@@ -518,6 +519,7 @@ class WorkspaceResolverTest {
                 "GH_TOKEN_ORG",
                 "GH_TOKEN_PERSONAL",
                 "GH_ORG_NAME",
+                "GH_ORG_TOKENS",
                 "GH_TOKEN",
                 "GITHUB_TOKEN",
                 "ORBIT_PORT",
@@ -714,5 +716,104 @@ class WorkspaceResolverTest {
         val env = WorkspaceResolver(populated, fs).prepareWorkspaceEnv("demo", "/workspace/demo")
         assertNull(env["ORBIT_ADD_DIRS"])
         assertNull(env["ORBIT_PODMAN_ISOLATION"])
+    }
+
+    @Test
+    fun resolveGitHubTokenSupportsPerOrgTokensAndPrecedenceOverLegacyOrg() {
+        val fs = InMemoryWorkspaceFs()
+        fs.addFile(
+            "/workspace/jn-app/.git/config",
+            """
+            [remote "origin"]
+                url = https://github.com/JN-Apps/my-app.git
+            """.trimIndent(),
+        )
+        fs.addFile(
+            "/workspace/jn-special/.git/config",
+            """
+            [remote "origin"]
+                url = git@github.com:jn-apps/special-repo.git
+            """.trimIndent(),
+        )
+        fs.addFile(
+            "/workspace/jn-multi/svc/.git/config",
+            """
+            [remote "origin"]
+                url = https://github.com/jn-apps/svc.git
+            """.trimIndent(),
+        )
+        fs.addFile(
+            "/workspace/legacy-repo/.git/config",
+            """
+            [remote "origin"]
+                url = https://github.com/LegacyOrg/tool.git
+            """.trimIndent(),
+        )
+        fs.addFile(
+            "/workspace/personal-repo/.git/config",
+            """
+            [remote "origin"]
+                url = https://github.com/JohNan/orbit.git
+            """.trimIndent(),
+        )
+        fs.addDir("/workspace/jn-apps-empty")
+
+        val logs = mutableListOf<String>()
+        val config =
+            ServerConfig(
+                workspaceRoot = "/workspace",
+                homeDir = "/home/ubuntu",
+                ghOrgName = "LegacyOrg, jn-apps",
+                ghTokenOrg = "legacy-org-token",
+                ghTokenPersonal = "personal-token",
+                ghOrgTokens =
+                    mapOf(
+                        "jn-apps" to "jn-apps-token-secret",
+                        "jn-apps/special-repo" to "special-repo-token-secret",
+                    ),
+            )
+        val resolver = WorkspaceResolver(config, fs) { logs.add(it) }
+
+        val orgEnv = resolver.prepareWorkspaceEnv("jn-app", "/workspace/jn-app")
+        assertEquals("jn-apps-token-secret", orgEnv["GH_TOKEN"])
+        assertEquals("jn-apps-token-secret", orgEnv["GITHUB_TOKEN"])
+
+        val repoOverride = resolver.resolveGitHubToken("jn-special", "/workspace/jn-special")
+        assertEquals(GitHubTokenScope.ORG, repoOverride.scope)
+        assertEquals("special-repo-token-secret", repoOverride.token)
+        assertEquals("root-remote", repoOverride.reason)
+        assertEquals("jn-apps/special-repo", repoOverride.matchedOrg)
+
+        val childMatch = resolver.resolveGitHubToken("jn-multi", "/workspace/jn-multi")
+        assertEquals(GitHubTokenScope.ORG, childMatch.scope)
+        assertEquals("jn-apps-token-secret", childMatch.token)
+        assertEquals("child-remote", childMatch.reason)
+        assertEquals("jn-apps", childMatch.matchedOrg)
+
+        val workspaceFallback = resolver.resolveGitHubToken("jn-apps-empty", "/workspace/jn-apps-empty")
+        assertEquals(GitHubTokenScope.ORG, workspaceFallback.scope)
+        assertEquals("jn-apps-token-secret", workspaceFallback.token)
+        assertEquals("workspace-name", workspaceFallback.reason)
+        assertEquals("jn-apps", workspaceFallback.matchedOrg)
+
+        val legacyMatch = resolver.resolveGitHubToken("legacy-repo", "/workspace/legacy-repo")
+        assertEquals(GitHubTokenScope.ORG, legacyMatch.scope)
+        assertEquals("legacy-org-token", legacyMatch.token)
+        assertEquals("root-remote", legacyMatch.reason)
+        assertNull(legacyMatch.matchedOrg)
+
+        val personalMatch = resolver.resolveGitHubToken("personal-repo", "/workspace/personal-repo")
+        assertEquals(GitHubTokenScope.PERSONAL, personalMatch.scope)
+        assertEquals("personal-token", personalMatch.token)
+        assertEquals("root-remote-personal", personalMatch.reason)
+        assertNull(personalMatch.matchedOrg)
+
+        assertEquals(1, logs.size)
+        val authLog = logs.single()
+        assertEquals("[auth] workspace=jn-app scope=org org=jn-apps reason=root-remote", authLog)
+        assertFalse(authLog.contains("jn-apps-token-secret"))
+        assertFalse(authLog.contains("special-repo-token-secret"))
+        assertFalse(authLog.contains("legacy-org-token"))
+        assertFalse(authLog.contains("personal-token"))
     }
 }

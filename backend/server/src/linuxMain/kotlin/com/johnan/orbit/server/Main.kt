@@ -62,11 +62,7 @@ fun main() {
             "Orbit server listening on ${config.host}:${config.port} " +
                 "(compatApiPort=${config.compatApiPort})",
         )
-        println(
-            "Orbit GitHub auth config: org=${config.ghOrgName ?: "<unset>"}, " +
-                "orgToken=${if (config.ghTokenOrg != null) "configured" else "unset"}, " +
-                "personalToken=${if (config.ghTokenPersonal != null) "configured" else "unset"}",
-        )
+        println(config.gitHubAuthSummary())
         fflush(null)
         while (orbit_shutdown_requested() == 0 && !ShutdownState.stopping) {
             delay(100)

@@ -128,7 +128,7 @@ You can define your personal and organization fine-grained GitHub Personal Acces
 3.  Restart your containers (`docker compose up -d`).
 
 **How it works:**
-*   On session creation, `orbit-server` inspects each workspace's active Git remote URL and workspace name. If it matches the organization defined in `GH_ORG_NAME`, it automatically injects and exports the `GH_TOKEN_ORG` PAT inside that workspace's PTY session. Otherwise, it defaults to your `GH_TOKEN_PERSONAL` PAT.
+*   On session creation, `orbit-server` inspects each workspace's active Git remote URL and workspace name. It checks per-org/repo mappings in `GH_ORG_TOKENS` (e.g. `GH_ORG_TOKENS=jn-apps=${GH_TOKEN_JN_APPS},owner/repo=${GH_TOKEN_REPO}`) first, then falls back to `GH_ORG_NAME` → `GH_TOKEN_ORG`, and finally defaults to `GH_TOKEN_PERSONAL`.
 *   The `gh` addon entrypoint configures Git to use the `gh` credential helper, enabling seamless HTTPS git actions (`git push`, `git pull`) out-of-the-box.
 
 ---

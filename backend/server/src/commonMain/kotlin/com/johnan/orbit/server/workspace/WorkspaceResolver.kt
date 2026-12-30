@@ -104,6 +104,7 @@ data class GitHubTokenResolution(
     val scope: GitHubTokenScope,
     val token: String?,
     val reason: String,
+    val matchedOrg: String? = null,
 )
 
 /**
@@ -205,7 +206,9 @@ class WorkspaceResolver(
      * Extracts the repository owner/organization segment from HTTPS, SSH scheme, or SCP-style git [remoteUrl]s.
      * Returns `null` for local filesystem paths, `file://` URIs, or malformed remotes.
      */
-    fun extractGitRemoteOwner(remoteUrl: String): String? {
+    fun extractGitRemoteOwner(remoteUrl: String): String? = extractGitRemoteOwnerAndRepo(remoteUrl)?.first
+
+    private fun extractGitRemoteOwnerAndRepo(remoteUrl: String): Pair<String, String>? {
         val trimmed = remoteUrl.trim().trimEnd('/')
         if (trimmed.isEmpty()) return null
 
@@ -220,7 +223,7 @@ class WorkspaceResolver(
                     .trimStart('/')
                     .split('/')
                     .filter { it.isNotEmpty() }
-            return if (segments.size >= 2) segments[0] else null
+            return if (segments.size >= 2) segments[0] to segments[1].removeSuffix(".git") else null
         }
 
         if (trimmed.startsWith("/")) return null
@@ -233,7 +236,36 @@ class WorkspaceResolver(
                 .trimStart('/')
                 .split('/')
                 .filter { it.isNotEmpty() }
-        return if (segments.size >= 2) segments[0] else null
+        return if (segments.size >= 2) segments[0] to segments[1].removeSuffix(".git") else null
+    }
+
+    private fun matchOrgTokenForRemote(
+        remoteUrl: String,
+        orgTokens: List<Pair<String, String>>,
+    ): Pair<String, String>? {
+        if (orgTokens.isEmpty()) return null
+        val ownerAndRepo = extractGitRemoteOwnerAndRepo(remoteUrl)
+        val repoMatch =
+            orgTokens.firstOrNull { (pattern, _) ->
+                if (!pattern.contains('/')) {
+                    false
+                } else if (ownerAndRepo != null && ownerAndRepo.second.isNotEmpty()) {
+                    "${ownerAndRepo.first}/${ownerAndRepo.second}".equals(pattern.removeSuffix(".git"), ignoreCase = true)
+                } else {
+                    remoteUrl.contains(pattern, ignoreCase = true)
+                }
+            }
+        if (repoMatch != null) return repoMatch
+
+        return orgTokens.firstOrNull { (pattern, _) ->
+            if (pattern.contains('/')) {
+                false
+            } else if (ownerAndRepo != null) {
+                ownerAndRepo.first.equals(pattern, ignoreCase = true)
+            } else {
+                remoteUrl.contains(pattern, ignoreCase = true)
+            }
+        }
     }
 
     /**
@@ -244,6 +276,14 @@ class WorkspaceResolver(
         targetDir: String,
     ): GitHubTokenResolution {
         val cleanId = sanitizeWorkspaceId(safeId)
+        val orgTokens =
+            config.ghOrgTokens
+                .entries
+                .mapNotNull { (key, value) ->
+                    val k = key.trim()
+                    val v = value.trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) k to v else null
+                }
         val orgNames =
             config.ghOrgName
                 ?.split(',')
@@ -267,13 +307,16 @@ class WorkspaceResolver(
                 GitHubTokenResolution(GitHubTokenScope.NONE, null, "$reason-org-token-missing")
             }
 
-        if (orgNames.isEmpty()) {
+        if (orgTokens.isEmpty() && orgNames.isEmpty()) {
             return personalResolution("default-personal")
         }
 
         val cleanTarget = targetDir.trimEnd('/').ifEmpty { "/" }
         val rootRemote = readGitOriginUrl(cleanTarget)
         if (rootRemote != null) {
+            matchOrgTokenForRemote(rootRemote, orgTokens)?.let { (org, token) ->
+                return GitHubTokenResolution(GitHubTokenScope.ORG, token, "root-remote", matchedOrg = org)
+            }
             return if (matchesOrgRemote(rootRemote, orgNames)) {
                 orgResolution("root-remote")
             } else {
@@ -283,6 +326,9 @@ class WorkspaceResolver(
 
         val childRemotes = readChildGitOriginUrls(cleanTarget)
         if (childRemotes.isNotEmpty()) {
+            childRemotes.firstNotNullOfOrNull { matchOrgTokenForRemote(it, orgTokens) }?.let { (org, token) ->
+                return GitHubTokenResolution(GitHubTokenScope.ORG, token, "child-remote", matchedOrg = org)
+            }
             return if (childRemotes.any { matchesOrgRemote(it, orgNames) }) {
                 orgResolution("child-remote")
             } else {
@@ -290,6 +336,15 @@ class WorkspaceResolver(
             }
         }
 
+        orgTokens
+            .firstOrNull { (pattern, _) ->
+                !pattern.contains(
+                    '/',
+                ) &&
+                    cleanId.contains(pattern, ignoreCase = true)
+            }?.let { (org, token) ->
+                return GitHubTokenResolution(GitHubTokenScope.ORG, token, "workspace-name", matchedOrg = org)
+            }
         return if (orgNames.any { cleanId.contains(it, ignoreCase = true) }) {
             orgResolution("workspace-name")
         } else {
@@ -308,7 +363,8 @@ class WorkspaceResolver(
         val home = config.homeDir.trimEnd('/').ifEmpty { "/home/ubuntu" }
 
         val tokenResolution = resolveGitHubToken(cleanId, targetDir)
-        onLog("[auth] workspace=$cleanId scope=${tokenResolution.scope.name.lowercase()} reason=${tokenResolution.reason}")
+        val orgPart = tokenResolution.matchedOrg?.let { " org=$it" }.orEmpty()
+        onLog("[auth] workspace=$cleanId scope=${tokenResolution.scope.name.lowercase()}$orgPart reason=${tokenResolution.reason}")
         val activeToken = tokenResolution.token
         val enableGh = activeToken != null || fs.fileExists("/usr/bin/gh") || fs.fileExists("/usr/local/bin/gh")
         val ghConfigDir = if (enableGh) "$home/.config/gh_$cleanId".also { fs.mkdirs(it) } else null
@@ -497,6 +553,7 @@ class WorkspaceResolver(
                 "GH_TOKEN_ORG",
                 "GH_TOKEN_PERSONAL",
                 "GH_ORG_NAME",
+                "GH_ORG_TOKENS",
                 "GH_TOKEN",
                 "GITHUB_TOKEN",
                 "ORBIT_PORT",

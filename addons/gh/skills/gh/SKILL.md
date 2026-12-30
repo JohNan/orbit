@@ -28,8 +28,9 @@ echo $GH_CONFIG_DIR
 
 ## 2. Dynamic Token Selection
 The container automatically selects and exports the correct PAT token on startup:
-- **`GH_TOKEN_PERSONAL`**: Used for repositories under your personal account.
-- **`GH_TOKEN_ORG`**: Used for repositories matching the organization configured in `GH_ORG_NAME` (e.g., `your-org`).
+- **`GH_ORG_TOKENS`**: Optional comma-separated `org=token` or `owner/repo=token` mapping checked first for multi-org or repo-specific PATs.
+- **`GH_TOKEN_ORG`**: Fallback token for repositories matching the organization(s) configured in `GH_ORG_NAME` (e.g., `your-org`).
+- **`GH_TOKEN_PERSONAL`**: Default token used for repositories that do not match any configured org/repo rule.
 - If you encounter a `Permission denied` error, check if the remote URL matches your tokens.
 
 ## 3. Common Operations

@@ -23,6 +23,7 @@ data class ServerConfig(
     val ghOrgName: String? = null,
     val ghTokenOrg: String? = null,
     val ghTokenPersonal: String? = null,
+    val ghOrgTokens: Map<String, String> = emptyMap(),
     val geminiApiKey: String? = null,
     val maxLogPayloadBytes: Int = 64 * 1024,
     val orphanCleanupIntervalMs: Long = 60_000L,
@@ -40,12 +41,28 @@ data class ServerConfig(
 ) {
     fun effectiveAddDirs(): List<String> = addDirs ?: listOf(DEFAULT_ADDONS_DIR, personaDir).filter { it.isNotBlank() }.distinct()
 
+    fun gitHubAuthSummary(): String {
+        val orgTokenTargets = if (ghOrgTokens.isEmpty()) "<unset>" else ghOrgTokens.keys.joinToString(",")
+        return "Orbit GitHub auth config: org=${ghOrgName ?: "<unset>"}, " +
+            "orgToken=${if (ghTokenOrg != null) "configured" else "unset"}, " +
+            "orgTokens=$orgTokenTargets, " +
+            "personalToken=${if (ghTokenPersonal != null) "configured" else "unset"}"
+    }
+
     override fun toString(): String =
         "ServerConfig(port=$port, compatApiPort=$compatApiPort, host=$host, " +
             "workspaceRoot=$workspaceRoot, homeDir=$homeDir, agyBinary=$agyBinary, " +
             "personaDir=$personaDir, ghOrgName=$ghOrgName, " +
             "ghTokenOrg=${ghTokenOrg?.let { "<redacted>" }}, " +
             "ghTokenPersonal=${ghTokenPersonal?.let { "<redacted>" }}, " +
+            "ghOrgTokens=${if (ghOrgTokens.isEmpty()) {
+                "{}"
+            } else {
+                ghOrgTokens.keys.joinToString(
+                    prefix = "{",
+                    postfix = "}",
+                ) { "$it=<redacted>" }
+            }}, " +
             "geminiApiKey=${geminiApiKey?.let { "<redacted>" }}, " +
             "maxLogPayloadBytes=$maxLogPayloadBytes, orphanCleanupIntervalMs=$orphanCleanupIntervalMs, " +
             "maxWsFrameBytes=$maxWsFrameBytes, authToken=${authToken?.let { "<redacted>" }}, " +
@@ -79,6 +96,25 @@ data class ServerConfig(
         const val MAX_SESSION_IDLE_TIMEOUT_MIN: Int = 10_080
         const val DEFAULT_SESSION_IDLE_TIMEOUT_MS: Long = DEFAULT_SESSION_IDLE_TIMEOUT_MIN * 60_000L
 
+        fun parseGhOrgTokens(raw: String?): Map<String, String> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (entry in raw.split(',')) {
+                val trimmed = entry.trim()
+                val eqIdx = trimmed.indexOf('=')
+                if (eqIdx <= 0) continue
+                val key = trimmed.substring(0, eqIdx).trim()
+                val value = trimmed.substring(eqIdx + 1).trim()
+                if (key.isEmpty() || value.isEmpty()) continue
+                val existingKey = result.keys.firstOrNull { it.equals(key, ignoreCase = true) }
+                if (existingKey != null) {
+                    result.remove(existingKey)
+                }
+                result[key] = value
+            }
+            return result
+        }
+
         fun fromEnv(env: (String) -> String? = ::getEnv): ServerConfig {
             val port =
                 env("ORBIT_PORT")
@@ -102,6 +138,7 @@ data class ServerConfig(
             val ghOrgName = env("GH_ORG_NAME")?.trim()?.takeIf { it.isNotEmpty() }
             val ghTokenOrg = env("GH_TOKEN_ORG")?.trim()?.takeIf { it.isNotEmpty() }
             val ghTokenPersonal = env("GH_TOKEN_PERSONAL")?.trim()?.takeIf { it.isNotEmpty() }
+            val ghOrgTokens = parseGhOrgTokens(env("GH_ORG_TOKENS"))
             val geminiApiKey = env("GEMINI_API_KEY")?.trim()?.takeIf { it.isNotEmpty() }
             val maxWsFrameBytes =
                 env("ORBIT_MAX_WS_FRAME_BYTES")
@@ -177,6 +214,7 @@ data class ServerConfig(
                 ghOrgName = ghOrgName,
                 ghTokenOrg = ghTokenOrg,
                 ghTokenPersonal = ghTokenPersonal,
+                ghOrgTokens = ghOrgTokens,
                 geminiApiKey = geminiApiKey,
                 maxWsFrameBytes = maxWsFrameBytes,
                 authToken = authToken,
